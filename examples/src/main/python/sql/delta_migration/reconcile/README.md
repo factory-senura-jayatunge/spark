@@ -25,7 +25,8 @@ subset (`edge_valid`). For each fixture:
    reads the table, `DESCRIBE HISTORY` and every version.
 3. The Python model, after one load and after two loads.
 
-For the edge fixture, `spark_capture.py probe` also records Spark's per-line text and cast
+For the edge fixture, every line the Delta job must refuse is also run on its own, after one
+valid line, against one Delta schema. `spark_capture.py probe` also records Spark's per-line text and cast
 behavior. The run stops before any Spark run if `hive.py` or `kv1.txt` does not match its
 pinned sha256.
 
@@ -47,6 +48,7 @@ pinned sha256.
 | D5 | kv1 | The job's own output file equals the independent table capture, history included |
 | E0 to E3 | edge | Hive equals the hand-derived table and the model, once (23 rows) and after rerun (46 rows), printed lines included |
 | E4 | edge | The Delta job rejects the full edge fixture on both runs and creates no table |
+| E5 | edge | Each of the 11 lines outside the accepted subset, alone after E01, makes the Delta job fail with an error, and no table is created |
 | P1 | edge | Information: Spark text and cast behavior per edge line, next to Hive's |
 | V0, V1 | edge_valid | Hive equals the hand-derived table and the model (12 rows), and the rerun doubles it |
 | VD0 to VD3 | edge_valid | Delta ran twice, each version equals the expected Spark rows, history as in D3 |

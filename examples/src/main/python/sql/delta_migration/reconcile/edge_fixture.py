@@ -99,6 +99,17 @@ def valid_spark_rows():
     return [list(SPARK_VALID[c[0]]) for c in valid_cases()]
 
 
+def rejected_ids():
+    return [c[0] for c in CASES if c[0] not in SPARK_VALID]
+
+
+def single_case_bytes(cid):
+    """E01 followed by one other line, with that line's own terminator."""
+    first = CASES[0]
+    case = next(c for c in CASES if c[0] == cid)
+    return (first[1] + first[2] + case[1] + case[2]).encode("utf-8")
+
+
 def fixture_bytes():
     return b"".join((line + end).encode("utf-8") for _, line, end, _, _ in CASES)
 

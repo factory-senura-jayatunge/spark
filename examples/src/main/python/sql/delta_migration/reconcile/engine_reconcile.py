@@ -30,6 +30,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -228,6 +229,82 @@ def run_delta(r, fx, fixture_path, a, capture):
             "stderr_tail": rec["stderr_tail"],
         }
     return out
+
+
+ERROR_LINE = re.compile(r"^[A-Za-z_][\w.]*(Error|Exception)\b.*")
+
+
+def job_errors(r, name):
+    """Exception lines (such as 'ValueError: ...') the named run printed."""
+    found = []
+    for ext in (".stdout.txt", ".stderr.txt"):
+        with open(os.path.join(r.w, "logs", name + ext), errors="replace") as f:
+            found += [ln.strip() for ln in f if ERROR_LINE.match(ln.strip())]
+    return found
+
+
+def run_delta_rejections(r, a, capture):
+    """Each edge line the job must refuse, alone after E01, against one Delta schema."""
+    ddir = os.path.join(r.w, "edge_single", "delta")
+    os.makedirs(ddir)
+    wh = os.path.join(ddir, "spark-warehouse")
+    srec, _ = r.run(
+        "edge_single-delta-setup",
+        r.py(
+            capture,
+            "delta-setup",
+            "--schema",
+            SCHEMA,
+            "--warehouse",
+            wh,
+            "--out",
+            os.path.join(ddir, "setup.json"),
+        ),
+        ddir,
+    )
+    conf = [x for c in DELTA_CONF + ["spark.sql.warehouse.dir=" + wh] for x in ("--conf", c)]
+    cases = {}
+    for cid in edge_fixture.rejected_ids():
+        root = os.path.join(ddir, cid, "Volumes")
+        vol = os.path.join(root, "spark_catalog", "pilot_schema", "pilot_vol")
+        os.makedirs(vol)
+        data = edge_fixture.single_case_bytes(cid)
+        with open(os.path.join(vol, "kv1.txt"), "wb") as f:
+            f.write(data)
+        name = "edge_single-%s-delta-run" % cid
+        argv = [
+            a.spark_submit,
+            "--jars",
+            os.environ["PILOT_DELTA_JARS"],
+            *conf,
+            a.hive_delta,
+            "--input",
+            VOLUME_INPUT,
+            "--table",
+            TABLE,
+            "--volumes-root",
+            root,
+            "--output-dir",
+            os.path.join(ddir, cid, "output"),
+        ]
+        rec, _ = r.run(name, argv, ddir)
+        cases[cid] = {
+            "input_bytes": repr(data),
+            "exit_code": rec["exit_code"],
+            "errors": job_errors(r, name),
+        }
+    cpath = os.path.join(r.w, "edge_single", "delta_capture.json")
+    crec, _ = r.run(
+        "edge_single-delta-capture",
+        r.py(capture, "delta", "--table", TABLE, "--warehouse", wh, "--out", cpath),
+        ddir,
+    )
+    cap = load(cpath) if crec["exit_code"] == 0 else None
+    return {
+        "setup_exit_code": srec["exit_code"],
+        "cases": cases,
+        "table_exists_after": None if cap is None else cap.get("exists"),
+    }
 
 
 def check(results, cid, fixture, desc, ok, **details):
@@ -456,6 +533,7 @@ def main():
     probe = load(ppath) if prec["exit_code"] == 0 else None
     for fx, path in fixtures.items():
         data[fx]["delta"] = run_delta(r, fx, path, a, capture)
+    single = run_delta_rejections(r, a, capture)
 
     # ---- kv1
     h, m, d = data["kv1"]["hive"], data["kv1"]["model"], data["kv1"]["delta"]
@@ -615,6 +693,21 @@ def main():
         exit_codes=[d[n]["exit_code"] for n in (1, 2)],
         table_exists_after=[d[n]["capture"] and d[n]["capture"].get("exists") for n in (1, 2)],
         stderr_tail={n: d[n]["stderr_tail"] for n in (1, 2)},
+        errors={n: job_errors(r, "edge-delta-run%d" % n) for n in (1, 2)},
+    )
+    cases = single["cases"]
+    check(
+        results,
+        "E5",
+        "edge",
+        "Delta job rejects each line outside the accepted subset on its own (after E01), "
+        "with an error, and creates no table",
+        single["setup_exit_code"] == 0
+        and len(cases) == len(edge_fixture.CASES) - len(edge_fixture.SPARK_VALID)
+        and all(c["exit_code"] != 0 and c["errors"] for c in cases.values())
+        and single["table_exists_after"] is False,
+        cases=cases,
+        table_exists_after=single["table_exists_after"],
     )
     if probe:
         lines = []
