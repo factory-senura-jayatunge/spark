@@ -64,7 +64,7 @@ CASES = [
 
 
 # Lines that pass the Delta job's documented input rules (LF line ends, no CR,
-# exactly one 0x01, key not NULL after try_cast, file ends with LF), with the
+# exactly one 0x01, key not NULL after try_cast), with the
 # (key, value) Spark is expected to store: try_cast(key AS INT) trims spaces, and
 # the text reader keeps "\\N" as a literal string. Measured by the Spark probe.
 SPARK_VALID = {
@@ -99,8 +99,20 @@ def valid_spark_rows():
     return [list(SPARK_VALID[c[0]]) for c in valid_cases()]
 
 
+# A last line without LF. The Delta job's documented size rule (row bytes plus one LF per
+# row equal the file size) would reject it, but on Spark 4.3.0 with Delta 4.5.0 the job
+# accepts it and stores the row as Hive reads it. Checked on its own (E6), not as a rejection.
+NO_FINAL_LF = "E23"
+
+
 def rejected_ids():
-    return [c[0] for c in CASES if c[0] not in SPARK_VALID]
+    return [c[0] for c in CASES if c[0] not in SPARK_VALID and c[0] != NO_FINAL_LF]
+
+
+def single_case_hive_rows(cid):
+    """Hive's expected rows for single_case_bytes(cid)."""
+    case = next(c for c in CASES if c[0] == cid)
+    return [list(CASES[0][3]), list(case[3])]
 
 
 def single_case_bytes(cid):
@@ -137,7 +149,15 @@ def table():
                 repr(shown)[2:-1].replace("|", "\\|"),
                 show(k, v),
                 why,
-                show(*sv) if sv else "no: the job rejects a file with this line",
+                (
+                    show(*sv)
+                    if sv
+                    else (
+                        "only as the last line: %s (E6)" % show(k, v)
+                        if cid == NO_FINAL_LF
+                        else "no: the job rejects a file with this line"
+                    )
+                ),
             )
         )
     return "\n".join(out)

@@ -243,13 +243,13 @@ def job_errors(r, name):
     return found
 
 
-def run_delta_rejections(r, a, capture):
-    """Each edge line the job must refuse, alone after E01, against one Delta schema."""
-    ddir = os.path.join(r.w, "edge_single", "delta")
+def run_delta_singles(r, a, capture, label, ids):
+    """Each listed edge line, alone after E01, run in turn against one Delta schema."""
+    ddir = os.path.join(r.w, label, "delta")
     os.makedirs(ddir)
     wh = os.path.join(ddir, "spark-warehouse")
     srec, _ = r.run(
-        "edge_single-delta-setup",
+        "%s-delta-setup" % label,
         r.py(
             capture,
             "delta-setup",
@@ -264,14 +264,14 @@ def run_delta_rejections(r, a, capture):
     )
     conf = [x for c in DELTA_CONF + ["spark.sql.warehouse.dir=" + wh] for x in ("--conf", c)]
     cases = {}
-    for cid in edge_fixture.rejected_ids():
+    for cid in ids:
         root = os.path.join(ddir, cid, "Volumes")
         vol = os.path.join(root, "spark_catalog", "pilot_schema", "pilot_vol")
         os.makedirs(vol)
         data = edge_fixture.single_case_bytes(cid)
         with open(os.path.join(vol, "kv1.txt"), "wb") as f:
             f.write(data)
-        name = "edge_single-%s-delta-run" % cid
+        name = "%s-%s-delta-run" % (label, cid)
         argv = [
             a.spark_submit,
             "--jars",
@@ -293,9 +293,9 @@ def run_delta_rejections(r, a, capture):
             "exit_code": rec["exit_code"],
             "errors": job_errors(r, name),
         }
-    cpath = os.path.join(r.w, "edge_single", "delta_capture.json")
+    cpath = os.path.join(r.w, label, "delta_capture.json")
     crec, _ = r.run(
-        "edge_single-delta-capture",
+        "%s-delta-capture" % label,
         r.py(capture, "delta", "--table", TABLE, "--warehouse", wh, "--out", cpath),
         ddir,
     )
@@ -304,6 +304,7 @@ def run_delta_rejections(r, a, capture):
         "setup_exit_code": srec["exit_code"],
         "cases": cases,
         "table_exists_after": None if cap is None else cap.get("exists"),
+        "capture": cap,
     }
 
 
@@ -533,7 +534,8 @@ def main():
     probe = load(ppath) if prec["exit_code"] == 0 else None
     for fx, path in fixtures.items():
         data[fx]["delta"] = run_delta(r, fx, path, a, capture)
-    single = run_delta_rejections(r, a, capture)
+    single = run_delta_singles(r, a, capture, "edge_single", edge_fixture.rejected_ids())
+    noeol = run_delta_singles(r, a, capture, "edge_noeol", [edge_fixture.NO_FINAL_LF])
 
     # ---- kv1
     h, m, d = data["kv1"]["hive"], data["kv1"]["model"], data["kv1"]["delta"]
@@ -700,14 +702,34 @@ def main():
         results,
         "E5",
         "edge",
-        "Delta job rejects each line outside the accepted subset on its own (after E01), "
+        "Delta job rejects each of the 10 lines it must refuse on its own (after E01), "
         "with an error, and creates no table",
         single["setup_exit_code"] == 0
-        and len(cases) == len(edge_fixture.CASES) - len(edge_fixture.SPARK_VALID)
+        and len(cases) == len(edge_fixture.CASES) - len(edge_fixture.SPARK_VALID) - 1
         and all(c["exit_code"] != 0 and c["errors"] for c in cases.values())
         and single["table_exists_after"] is False,
         cases=cases,
         table_exists_after=single["table_exists_after"],
+    )
+    nid = edge_fixture.NO_FINAL_LF
+    ncap, ncase = noeol["capture"], noeol["cases"][nid]
+    nwant = edge_fixture.single_case_hive_rows(nid)
+    nrows = multiset(nwant, ncap["rows"]) if ncap and ncap.get("exists") else None
+    nhist = history_check(ncap["meta"]["history"], 1, len(nwant)) if nrows else None
+    check(
+        results,
+        "E6",
+        "edge",
+        "Delta job accepts a last line without LF (E23 after E01) and stores the same rows "
+        "Hive reads from those bytes, with one overwrite",
+        noeol["setup_exit_code"] == 0
+        and ncase["exit_code"] == 0
+        and nrows is not None
+        and nrows["equal"]
+        and nhist[0],
+        case=ncase,
+        rows_vs_hive=nrows,
+        history=None if nhist is None else {"measured": nhist[1], "expected": nhist[2]},
     )
     if probe:
         lines = []
