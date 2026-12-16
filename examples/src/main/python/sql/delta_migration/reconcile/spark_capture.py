@@ -25,13 +25,13 @@ from pyspark.sql import Row, SparkSession  # noqa: E402
 
 def delta_builder(builder):
     jars = os.environ.get("PILOT_DELTA_JARS")
-    builder = (builder
-               .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
-               .config("spark.sql.catalog.spark_catalog",
-                       "org.apache.spark.sql.delta.catalog.DeltaCatalog"))
+    builder = builder.config(
+        "spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension"
+    ).config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
     if jars:
         return builder.config("spark.jars", jars)
     from delta import configure_spark_with_delta_pip
+
     return configure_spark_with_delta_pip(builder)
 
 
@@ -39,22 +39,30 @@ def queries(spark, src_view="src"):
     q = lambda s: spark.sql(s.format(src=src_view)).collect()  # noqa: E731
     rows = [[r["key"], r["value"]] for r in q("SELECT key, value FROM {src}")]
     count = q("SELECT COUNT(*) AS c FROM {src}")[0]["c"]
-    freq = [[r["key"], r["n"]] for r in
-            q("SELECT key, COUNT(*) AS n FROM {src} GROUP BY key ORDER BY key")]
+    freq = [
+        [r["key"], r["n"]]
+        for r in q("SELECT key, COUNT(*) AS n FROM {src} GROUP BY key ORDER BY key")
+    ]
     filt = q("SELECT key, value FROM {src} WHERE key < 10 ORDER BY key")
     Record = Row("key", "value")
     records = spark.createDataFrame([Record(i, "val_" + str(i)) for i in range(1, 101)])
     records.createOrReplaceTempView("records")
     jdf = spark.sql("SELECT * FROM records r JOIN {src} s ON r.key = s.key".format(src=src_view))
     joined = [list(r) for r in jdf.collect()]
-    return {"rows": rows, "count": count, "frequencies": freq,
-            "filtered": [[r["key"], r["value"]] for r in filt],
-            "printed": ["Key: %d, Value: %s" % (r["key"], r["value"]) for r in filt],
-            "joined": joined,
-            "meta": {"spark_version": spark.version,
-                     "src_schema": spark.table(src_view).schema.simpleString(),
-                     "records_schema": records.schema.simpleString(),
-                     "join_schema": jdf.schema.simpleString()}}
+    return {
+        "rows": rows,
+        "count": count,
+        "frequencies": freq,
+        "filtered": [[r["key"], r["value"]] for r in filt],
+        "printed": ["Key: %d, Value: %s" % (r["key"], r["value"]) for r in filt],
+        "joined": joined,
+        "meta": {
+            "spark_version": spark.version,
+            "src_schema": spark.table(src_view).schema.simpleString(),
+            "records_schema": records.schema.simpleString(),
+            "join_schema": jdf.schema.simpleString(),
+        },
+    }
 
 
 def list_dir(path):
@@ -68,26 +76,38 @@ def list_dir(path):
 
 
 def capture_hive(a):
-    spark = (SparkSession.builder.appName("capture-hive")
-             .config("spark.sql.warehouse.dir", os.path.abspath("spark-warehouse"))
-             .enableHiveSupport().getOrCreate())
+    spark = (
+        SparkSession.builder.appName("capture-hive")
+        .config("spark.sql.warehouse.dir", os.path.abspath("spark-warehouse"))
+        .enableHiveSupport()
+        .getOrCreate()
+    )
     res = queries(spark)
-    info = {r["col_name"].strip(): (r["data_type"] or "").strip()
-            for r in spark.sql("DESCRIBE FORMATTED src").collect()}
+    info = {
+        r["col_name"].strip(): (r["data_type"] or "").strip()
+        for r in spark.sql("DESCRIBE FORMATTED src").collect()
+    }
     loc = info.get("Location", "")
     path = unquote(urlparse(loc).path) if loc else ""
-    res["meta"].update({"location": loc, "serde": info.get("Serde Library"),
-                        "input_format": info.get("InputFormat"),
-                        "provider": info.get("Provider"),
-                        "table_files": list_dir(path) if path and os.path.isdir(path) else None})
+    res["meta"].update(
+        {
+            "location": loc,
+            "serde": info.get("Serde Library"),
+            "input_format": info.get("InputFormat"),
+            "provider": info.get("Provider"),
+            "table_files": list_dir(path) if path and os.path.isdir(path) else None,
+        }
+    )
     spark.stop()
     return res
 
 
 def delta_session(a, name):
-    return delta_builder(SparkSession.builder.appName(name)
-                         .config("spark.sql.warehouse.dir", os.path.abspath(a.warehouse))
-                         .enableHiveSupport()).getOrCreate()
+    return delta_builder(
+        SparkSession.builder.appName(name)
+        .config("spark.sql.warehouse.dir", os.path.abspath(a.warehouse))
+        .enableHiveSupport()
+    ).getOrCreate()
 
 
 def delta_setup(a):
@@ -108,16 +128,26 @@ def capture_delta(a):
     spark.read.format("delta").load(path).createOrReplaceTempView("src")
     res = queries(spark)
     res["exists"] = True
-    res["meta"]["detail"] = {"format": detail["format"], "location": detail["location"],
-                             "numFiles": detail["numFiles"]}
+    res["meta"]["detail"] = {
+        "format": detail["format"],
+        "location": detail["location"],
+        "numFiles": detail["numFiles"],
+    }
     res["meta"]["catalog_schema"] = spark.table(a.table).schema.simpleString()
     hist = spark.sql("DESCRIBE HISTORY delta.`%s`" % path).orderBy("version").collect()
-    res["meta"]["history"] = [{
-        "version": h["version"], "operation": h["operation"],
-        "operationParameters": dict(h["operationParameters"] or {}),
-        "operationMetrics": dict(h["operationMetrics"] or {}),
-        "rows_at_version": spark.read.format("delta").option("versionAsOf", h["version"])
-                                .load(path).count()} for h in hist]
+    res["meta"]["history"] = [
+        {
+            "version": h["version"],
+            "operation": h["operation"],
+            "operationParameters": dict(h["operationParameters"] or {}),
+            "operationMetrics": dict(h["operationMetrics"] or {}),
+            "rows_at_version": spark.read.format("delta")
+            .option("versionAsOf", h["version"])
+            .load(path)
+            .count(),
+        }
+        for h in hist
+    ]
     res["meta"]["delta_log_files"] = sorted(os.listdir(os.path.join(path, "_delta_log")))
     res["meta"]["table_path"] = path
     spark.stop()
@@ -134,21 +164,34 @@ def capture_probe(a):
         df = df.selectExpr("line", "split(line, '\\u0001', -1) AS f")
         df = df.selectExpr("line", "size(f) AS nf", "f[0] AS k", "IF(size(f) > 1, f[1], NULL) AS v")
         r = df.selectExpr("nf", "k", "v", "try_cast(k AS INT) AS k_try").collect()[0]
-        item = {"line_no": i + 1, "line": line, "n_fields": r["nf"], "key_text": r["k"],
-                "value_text": r["v"], "try_cast_int": r["k_try"]}
+        item = {
+            "line_no": i + 1,
+            "line": line,
+            "n_fields": r["nf"],
+            "key_text": r["k"],
+            "value_text": r["v"],
+            "try_cast_int": r["k_try"],
+        }
         spark.conf.set("spark.sql.ansi.enabled", "true")
         try:
             item["ansi_cast_int"] = df.selectExpr("CAST(k AS INT) AS c").collect()[0]["c"]
         except Exception as e:  # noqa: BLE001 - record the engine's own error
-            item["ansi_cast_int"] = "ERROR " + (getattr(e, "getCondition", lambda: None)()
-                                                or type(e).__name__)
+            item["ansi_cast_int"] = "ERROR " + (
+                getattr(e, "getCondition", lambda: None)() or type(e).__name__
+            )
         spark.conf.set("spark.sql.ansi.enabled", "false")
         item["legacy_cast_int"] = df.selectExpr("CAST(k AS INT) AS c").collect()[0]["c"]
         spark.conf.unset("spark.sql.ansi.enabled")
         out.append(item)
-    res = {"input": path, "lines": out, "line_count": len(lines),
-           "meta": {"spark_version": spark.version,
-                    "ansi_default": spark.conf.get("spark.sql.ansi.enabled")}}
+    res = {
+        "input": path,
+        "lines": out,
+        "line_count": len(lines),
+        "meta": {
+            "spark_version": spark.version,
+            "ansi_default": spark.conf.get("spark.sql.ansi.enabled"),
+        },
+    }
     spark.stop()
     return res
 
@@ -162,8 +205,12 @@ def main():
     ap.add_argument("--input")
     ap.add_argument("--warehouse", default="spark-warehouse")
     a = ap.parse_args()
-    res = {"hive": capture_hive, "delta": capture_delta, "delta-setup": delta_setup,
-           "probe": capture_probe}[a.mode](a)
+    res = {
+        "hive": capture_hive,
+        "delta": capture_delta,
+        "delta-setup": delta_setup,
+        "probe": capture_probe,
+    }[a.mode](a)
     with open(a.out, "w") as f:
         json.dump(res, f, indent=1)
     print("captured %s -> %s" % (a.mode, a.out))

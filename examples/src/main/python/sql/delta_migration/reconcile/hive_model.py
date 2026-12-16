@@ -28,7 +28,7 @@ FIELD_SEP = b"\x01"
 # Hadoop's LineRecordReader ends a line at LF, CR or CRLF.
 LINE_BREAK = re.compile(rb"\r\n|\r|\n")
 NULL_SEQUENCE = b"\\N"  # serialization.null.format default (Hive LazySerDeParameters)
-INT_MIN, INT_MAX = -(2 ** 31), 2 ** 31 - 1
+INT_MIN, INT_MAX = -(2**31), 2**31 - 1
 # hive.py:78-79, Row("key", "value") for i in range(1, 101)
 RECORDS = [(i, "val_" + str(i)) for i in range(1, 101)]
 
@@ -62,7 +62,7 @@ def parse_int(field):
         i += 1
         if _is_digit(b):
             value = value * 10 + (b - 48)
-            if value > 2 ** 31:
+            if value > 2**31:
                 return None
         elif b == ord("."):
             break
@@ -133,8 +133,7 @@ def queries(src):
     """hive.py lines 48-83 over the rows of src."""
     count = len(src)  # SELECT COUNT(*) FROM src
     # SELECT key, value FROM src WHERE key < 10 ORDER BY key  (NULL key fails key < 10)
-    filtered = sorted((r for r in src if r[0] is not None and r[0] < 10),
-                      key=lambda r: r[0])
+    filtered = sorted((r for r in src if r[0] is not None and r[0] < 10), key=lambda r: r[0])
     printed = ["Key: %d, Value: %s" % (k, v) for k, v in filtered]
     # SELECT * FROM records r JOIN src s ON r.key = s.key  (inner join, NULL never matches)
     by_key = {}
@@ -148,8 +147,9 @@ def queries(src):
         "rows": [list(r) for r in src],
         "count": count,
         # A NULL key, if any, is its own group listed first (as GROUP BY key ORDER BY key does).
-        "frequencies": [[k, n] for k, n in sorted(freq.items(),
-                                                   key=lambda kv: (kv[0] is not None, kv[0] or 0))],
+        "frequencies": [
+            [k, n] for k, n in sorted(freq.items(), key=lambda kv: (kv[0] is not None, kv[0] or 0))
+        ],
         "filtered": [list(r) for r in filtered],
         "printed": printed,
         "joined": [list(r) for r in joined],
@@ -160,8 +160,13 @@ def run_workload(warehouse, input_path):
     created = warehouse.create_table_if_not_exists()
     loaded = warehouse.load_data_into(input_path)
     result, meta = queries(warehouse.scan())
-    meta.update({"table_created": created, "loaded_file": os.path.basename(loaded),
-                 "table_files": warehouse.files()})
+    meta.update(
+        {
+            "table_created": created,
+            "loaded_file": os.path.basename(loaded),
+            "table_files": warehouse.files(),
+        }
+    )
     return result, meta
 
 
@@ -177,9 +182,16 @@ def main(argv=None):
     wh = Warehouse(a.warehouse)
     for i in range(1, a.runs + 1):
         result, meta = run_workload(wh, a.input)
-        print("run %d: count=%d filtered=%d joined=%d files=%s" % (
-            i, result["count"], len(result["filtered"]), len(result["joined"]),
-            meta["table_files"]))
+        print(
+            "run %d: count=%d filtered=%d joined=%d files=%s"
+            % (
+                i,
+                result["count"],
+                len(result["filtered"]),
+                len(result["joined"]),
+                meta["table_files"],
+            )
+        )
     with open(a.out, "w") as f:
         json.dump(result, f)
     return 0

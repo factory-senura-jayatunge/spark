@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Engine reconciliation: measured Hive vs measured Delta vs the Python models.
 
-Fixtures: the pinned kv1.txt, the 23-line edge fixture, and its 12-line subset
+Fixtures: the pinned kv1.txt, the 29-line edge fixture, and its 11-line subset
 that passes the Delta job's documented input rules. For each fixture:
   1. Runs the ORIGINAL hive.py twice in one working directory (local Derby
      metastore and spark-warehouse), capturing table src with read-only SQL after
@@ -659,7 +659,7 @@ def main():
             results,
             "E1",
             "edge",
-            "Hive equals the hand-derived SerDe table and the model (23 rows)",
+            "Hive equals the hand-derived SerDe table and the model (%d rows)" % len(hand),
             cmp1["all_equal"] and multiset(hand, c1["rows"])["equal"],
             compare=cmp1,
             vs_hand_table=multiset(hand, c1["rows"]),
@@ -669,7 +669,7 @@ def main():
             results,
             "E2",
             "edge",
-            "Hive rerun equals the model after two loads (46 rows)",
+            "Hive rerun equals the model after two loads (%d rows)" % (2 * len(hand)),
             cmp2["all_equal"] and c2["count"] == 2 * len(hand),
             compare=cmp2,
         )
@@ -702,8 +702,10 @@ def main():
         results,
         "E5",
         "edge",
-        "Delta job rejects each of the 10 lines it must refuse on its own (after E01), "
-        "with an error, and creates no table",
+        (
+            "Delta job rejects each of the %d lines it must refuse on its own (after E01), "
+            "with an error, and creates no table" % len(edge_fixture.rejected_ids())
+        ),
         single["setup_exit_code"] == 0
         and len(cases) == len(edge_fixture.CASES) - len(edge_fixture.SPARK_VALID) - 1
         and all(c["exit_code"] != 0 and c["errors"] for c in cases.values())
@@ -775,8 +777,10 @@ def main():
             results,
             "V1",
             "edge_valid",
-            "Hive equals the hand-derived SerDe table and the model (12 rows), "
-            "and the rerun doubles it",
+            (
+                "Hive equals the hand-derived SerDe table and the model (%d rows), "
+                "and the rerun doubles it" % len(hive_exp)
+            ),
             cmp["all_equal"]
             and multiset(hive_exp, h[1]["capture"]["rows"])["equal"]
             and compare_outputs(m[2], h[2]["capture"])["all_equal"],
@@ -790,10 +794,11 @@ def main():
             results,
             "V4",
             "edge_valid",
-            "measured Hive and measured Delta rows differ exactly as predicted "
-            "(E04 \\N value, E05 and E06 keys with spaces)",
+            "measured Delta equals measured Hive on every output "
+            "(no differences: the job stores what Hive reads)",
             diff["only_in_a"] == predicted["only_in_a"]
-            and diff["only_in_b"] == predicted["only_in_b"],
+            and diff["only_in_b"] == predicted["only_in_b"]
+            and compare_outputs(h[1]["capture"], d[2]["capture"])["all_equal"],
             measured=diff,
             predicted=predicted,
             all_outputs=compare_outputs(h[1]["capture"], d[2]["capture"]),

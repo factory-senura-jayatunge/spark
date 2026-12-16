@@ -8,13 +8,13 @@ did not run on Databricks is "Databricks parity unverified".
 |---|---|
 | `engine_reconcile.py` | Driver (standard library only). Runs every Spark JVM as its own subprocess, optionally under `flock`, then compares complete outputs. |
 | `spark_capture.py` | Read-only Spark captures: `hive` (table `src` through the same Derby metastore), `delta-setup` (creates the schema the Delta job expects), `delta` (table, history and every version), `probe` (Spark's text reader, split and INT casts per line). |
-| `edge_fixture.py` | Builds the 23-line edge-case fixture, its 12-line subset that the Delta job accepts, and the expected Hive results, derived by hand from Hive 2.3.10 `LazySimpleSerDe` and Hadoop `LineReader`. |
+| `edge_fixture.py` | Builds the 29-line edge-case fixture, its 11-line subset that the Delta job must accept, and the expected Hive results, derived by hand from Hive 2.3.10 `LazySimpleSerDe` and Hadoop `LineReader`. |
 | `hive_model.py` | Python model of `hive.py` and Hive's default text SerDe, with an on-disk warehouse so that a second `LOAD DATA` appends. |
 | `../balance/` | Balance check on Spark (`test_spark_balance.py`, Delta case on with `BALANCE_SPARK_DELTA=1`). |
 
 ## What it runs
 
-Three fixtures: the pinned `kv1.txt`, the 23-line edge fixture (`edge`) and its 12-line accepted
+Three fixtures: the pinned `kv1.txt`, the 29-line edge fixture (`edge`) and its 11-line accepted
 subset (`edge_valid`). For each fixture:
 
 1. The unmodified `hive.py`, twice, in one working directory with a local Derby metastore and
@@ -46,14 +46,14 @@ pinned sha256.
 | D4 | kv1 | Measured Delta equals measured Hive after one load |
 | D4i | kv1 | Information: Delta vs Hive after Hive's second run (differs by design, Hive appended) |
 | D5 | kv1 | The job's own output file equals the independent table capture, history included |
-| E0 to E3 | edge | Hive equals the hand-derived table and the model, once (23 rows) and after rerun (46 rows), printed lines included |
+| E0 to E3 | edge | Hive equals the hand-derived table and the model, once (29 rows) and after rerun (58 rows), printed lines included |
 | E4 | edge | The Delta job rejects the full edge fixture on both runs and creates no table |
-| E5 | edge | Each of the 10 lines the Delta job must refuse, alone after E01, makes it fail with an error, and no table is created |
+| E5 | edge | Each of the 17 lines the Delta job must refuse (every key not matching `-?[0-9]+`, plus CR, separator and NULL-key lines), alone after E01, makes it fail with an error, and no table is created |
 | E6 | edge | E23 (last line without LF), after E01: the Delta job accepts it and stores the same rows Hive reads, with one overwrite |
 | P1 | edge | Information: Spark text and cast behavior per edge line, next to Hive's |
-| V0, V1 | edge_valid | Hive equals the hand-derived table and the model (12 rows), and the rerun doubles it |
+| V0, V1 | edge_valid | Hive equals the hand-derived table and the model (11 rows), and the rerun doubles it |
 | VD0 to VD3 | edge_valid | Delta ran twice, each version equals the expected Spark rows, history as in D3 |
-| V4 | edge_valid | Measured Hive and measured Delta rows differ exactly as predicted (E04 `\N` value, E05 and E06 keys with spaces) |
+| V4 | edge_valid | Measured Delta equals measured Hive on every output, including E04 (value `\N` stored as NULL) |
 | V5 | edge_valid | The job's own output file equals the table capture |
 
 ## Command

@@ -59,28 +59,30 @@ CASES = [
     ("E20", "+" + S + "val_plus_only", "\n", (NULL, "val_plus_only"), "sign without digits: NULL"),
     ("E21", "12" + S + " val_12_spaces ", "\n", (12, " val_12_spaces "), "spaces in value kept"),
     ("E22", "14" + S + "val_\u00e9", "\n", (14, "val_\u00e9"), "non-ASCII UTF-8 value"),
+    ("E24", "+3" + S + "val_plus3", "\n", (3, "val_plus3"), "leading + on a small key"),
+    ("E25", "007" + S + "val_007", "\n", (7, "val_007"), "leading zeros: 007"),
+    ("E26", "15" + S + "\\Nx", "\n", (15, "\\Nx"), "value longer than \\N is text, not NULL"),
+    (
+        "E27",
+        " 3 " + S + "val_3_both",
+        "\n",
+        (NULL, "val_3_both"),
+        "spaces on both sides of key: NULL",
+    ),
+    ("E28", "\t3" + S + "val_3_tab", "\n", (NULL, "val_3_tab"), "tab before key: NULL"),
+    ("E29", "3\u2028" + S + "val_3_ls", "\n", (NULL, "val_3_ls"), "U+2028 after key: NULL"),
+    # E23 must stay the last line: it has no terminator.
     ("E23", "13" + S + "val_13_noeol", "", (13, "val_13_noeol"), "last line has no terminator"),
 ]
 
 
-# Lines that pass the Delta job's documented input rules (LF line ends, no CR,
-# exactly one 0x01, key not NULL after try_cast), with the
-# (key, value) Spark is expected to store: try_cast(key AS INT) trims spaces, and
-# the text reader keeps "\\N" as a literal string. Measured by the Spark probe.
-SPARK_VALID = {
-    "E01": (1, "val_1"),
-    "E02": (1, "val_1"),
-    "E04": (2, "\\N"),
-    "E05": (3, "val_3_lead"),
-    "E06": (3, "val_3_trail"),
-    "E07": (4, "val_4_plus"),
-    "E08": (-5, "val_neg5"),
-    "E10": (6, "val_006"),
-    "E16": (11, ""),
-    "E18": (-2147483648, "val_intmin"),
-    "E21": (12, " val_12_spaces "),
-    "E22": (14, "val_\u00e9"),
-}
+# Policy: the Delta job stores exactly what Hive reads from the same bytes, or refuses the
+# whole file. Its key rule is -?[0-9]+ before the INT cast, so it must accept these lines
+# and store Hive's (key, value) for each, and refuse a file holding any other line except
+# E23 (checked on its own as E6). Refusing "+4" (E07) and "+3" (E24), which Hive reads as
+# 4 and 3, is allowed by the policy.
+ACCEPTED = ("E01", "E02", "E04", "E08", "E10", "E16", "E18", "E21", "E22", "E25", "E26")
+SPARK_VALID = {c[0]: c[3] for c in CASES if c[0] in ACCEPTED}
 
 
 def valid_cases():
@@ -99,9 +101,8 @@ def valid_spark_rows():
     return [list(SPARK_VALID[c[0]]) for c in valid_cases()]
 
 
-# A last line without LF. The Delta job's documented size rule (row bytes plus one LF per
-# row equal the file size) would reject it, but on Spark 4.3.0 with Delta 4.5.0 the job
-# accepts it and stores the row as Hive reads it. Checked on its own (E6), not as a rejection.
+# A last line without LF. Hive reads it as a row, so the job must store that row as Hive
+# reads it. Checked on its own (E6), not as a rejection.
 NO_FINAL_LF = "E23"
 
 
