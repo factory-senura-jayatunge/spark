@@ -41,6 +41,11 @@ IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 INPUT_RE = re.compile(rf"/Volumes/({IDENT})/({IDENT})/({IDENT})/kv1\.txt")
 TABLE_RE = re.compile(rf"({IDENT})\.({IDENT})\.pilot_src")
 SEP = "\x01"
+# Hive's default text format reads a field of exactly \N as NULL.
+HIVE_NULL = "\\N"
+# Java regex: optional minus and ASCII digits to the true end of the text. Spark's cast
+# would also accept whitespace around the digits, which Hive reads as a NULL key.
+KEY_TEXT_RE = r"\A-?[0-9]+\z"
 OUTPUT_FILE = "hive_delta_output.json"
 
 
@@ -80,12 +85,16 @@ def load_snapshot(spark, path):
     fields = lines.select(
         F.size(parts).alias("n_fields"),
         parts.getItem(0).alias("key_text"),
-        F.when(F.size(parts) == 2, parts.getItem(1)).alias("value"),
+        F.when(F.size(parts) == 2, parts.getItem(1)).alias("value_text"),
         F.col("value").alias("line"),
     )
-    # try_cast gives NULL for a bad key under ANSI mode too, so the check below reports it.
-    key = F.expr("try_cast(key_text AS INT)").alias("key")
-    parsed = fields.select("n_fields", key, "value", "line")
+    # try_cast gives NULL for an out-of-range key under ANSI mode too, and a key that is
+    # not plain digits is NULL here, so the NULL key check below rejects both.
+    key = F.when(
+        F.col("key_text").rlike(KEY_TEXT_RE), F.expr("try_cast(key_text AS INT)")
+    ).alias("key")
+    value = F.when(F.col("value_text") != F.lit(HIVE_NULL), F.col("value_text")).alias("value")
+    parsed = fields.select("n_fields", key, value, "line")
     stats = parsed.agg(
         F.count(F.lit(1)).alias("rows"),
         F.coalesce(F.sum(F.octet_length("line")), F.lit(0)).alias("line_bytes"),
@@ -99,19 +108,21 @@ def load_snapshot(spark, path):
     rows = stats["rows"]
     if file_bytes == 0 or rows == 0:
         raise ValueError("input file is empty")
-    # Every byte is either in a line or is the LF ending it. Only the last line may lack its LF.
-    accounted = stats["line_bytes"] + rows
-    if accounted not in (file_bytes, file_bytes + 1):
+    # Every row ends with an LF, except that the last row may have none (Hive reads such
+    # a final line too). So the file size is line bytes + rows, or one less than that.
+    missing_final_lf = stats["line_bytes"] + rows - file_bytes
+    if missing_final_lf not in (0, 1):
         raise ValueError(
-            f"row count {rows} does not match the file's lines: "
-            f"{stats['line_bytes']} line bytes + {rows} LF != {file_bytes} file bytes"
+            f"row count {rows} does not match the file's lines: {stats['line_bytes']} "
+            f"line bytes + {rows} LF - {file_bytes} file bytes = {missing_final_lf}, "
+            "expected 0 or 1 (final LF missing)"
         )
     if stats["cr_rows"]:
         raise ValueError(f"{stats['cr_rows']} row(s) contain a CR byte, line endings are ambiguous")
     if stats["bad_sep"]:
         raise ValueError(f"{stats['bad_sep']} row(s) without exactly one 0x01 separator")
     if stats["null_keys"]:
-        raise ValueError(f"{stats['null_keys']} row(s) with a NULL key")
+        raise ValueError(f"{stats['null_keys']} row(s) with a NULL or non-integer key")
     snapshot = parsed.select(
         F.col("key").cast("int").alias("key"),
         F.col("value").cast("string").alias("value"),
