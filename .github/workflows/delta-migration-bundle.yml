@@ -1,0 +1,65 @@
+name: delta-migration-bundle
+
+# Runs the offline checks for the Databricks Asset Bundle draft of the Delta
+# migration pilot: the bundle checker and its mutation test. Neither needs
+# Spark, a Databricks workspace or any credentials.
+# Databricks parity is not covered by this check.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: delta-migration-bundle-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    name: delta-migration-bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BUNDLE_DIR: examples/src/main/python/sql/delta_migration_bundle
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out the files this check needs
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/workflows
+            examples/src/main/python/sql
+          sparse-checkout-cone-mode: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned PyYAML for the cross-check
+        run: |
+          python -m pip install --disable-pip-version-check pyyaml==6.0.1
+          python -c "import yaml; print('pyyaml', yaml.__version__)"
+
+      - name: Run the bundle checker
+        run: |
+          mkdir -p "$RUNNER_TEMP/bundle"
+          python -I -B "$BUNDLE_DIR/check_bundle.py" --out "$RUNNER_TEMP/bundle/check.json"
+
+      - name: Run the checker's mutation test
+        run: |
+          python -I -B "$BUNDLE_DIR/test_check_bundle.py" \
+            --workdir "$RUNNER_TEMP/bundle/mutants" --out "$RUNNER_TEMP/bundle/mutants.json"
+
+      - name: Keep the check results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: delta-migration-bundle-results
+          path: |
+            ${{ runner.temp }}/bundle/check.json
+            ${{ runner.temp }}/bundle/mutants.json
+          if-no-files-found: warn
