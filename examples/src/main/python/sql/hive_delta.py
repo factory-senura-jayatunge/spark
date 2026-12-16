@@ -102,6 +102,9 @@ def load_snapshot(spark, path):
         F.sum(F.when((F.col("n_fields") == 2) & F.col("key").isNull(), 1).otherwise(0))
         .alias("null_keys"),
         F.sum(F.when(F.instr(F.col("line"), "\r") > 0, 1).otherwise(0)).alias("cr_rows"),
+        # The text reader keeps raw bytes, but split() turns each invalid UTF-8 byte into
+        # U+FFFD, while Hive stores the raw bytes. Such files are refused.
+        F.sum(F.when(~F.is_valid_utf8("line"), 1).otherwise(0)).alias("bad_utf8"),
     ).head()
     # File size from metadata only; the file content is not read by this query.
     file_bytes = spark.read.format("binaryFile").load(path).select("length").head()["length"]
@@ -117,6 +120,8 @@ def load_snapshot(spark, path):
             f"line bytes + {rows} LF - {file_bytes} file bytes = {missing_final_lf}, "
             "expected 0 or 1 (final LF missing)"
         )
+    if stats["bad_utf8"]:
+        raise ValueError(f"{stats['bad_utf8']} row(s) contain bytes that are not valid UTF-8")
     if stats["cr_rows"]:
         raise ValueError(f"{stats['cr_rows']} row(s) contain a CR byte, line endings are ambiguous")
     if stats["bad_sep"]:
