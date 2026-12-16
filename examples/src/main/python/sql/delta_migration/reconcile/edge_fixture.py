@@ -82,6 +82,14 @@ CASES = [
     ),
     ("E31", b"17\x01caf\xe9", "\n", (17, b"caf\xe9"), "Latin-1 cafe: Hive keeps byte 0xE9"),
     ("E32", "18" + S + "caf\u00e9", "\n", (18, "caf\u00e9"), "UTF-8 cafe, valid non-ASCII value"),
+    (
+        "E33",
+        b"19\x01val_\xed\xa0\x80",
+        "\n",
+        (19, b"val_\xed\xa0\x80"),
+        "encoded surrogate U+D800, not valid UTF-8: Hive keeps the bytes",
+    ),
+    ("E34", "20" + S + "val_\U0001f600", "\n", (20, "val_\U0001f600"), "4-byte UTF-8 (U+1F600)"),
     # E23 must stay the last line: it has no terminator.
     ("E23", "13" + S + "val_13_noeol", "", (13, "val_13_noeol"), "last line has no terminator"),
 ]
@@ -92,8 +100,8 @@ CASES = [
 # and store Hive's (key, value) for each, and refuse a file holding any other line except
 # E23 (checked on its own as E6). Refusing "+4" (E07) and "+3" (E24), which Hive reads as
 # 4 and 3, is allowed by the policy.
-# Bytes that are not valid UTF-8 (E30, E31) must be refused too: a value read as a string
-# would turn them into U+FFFD, which differs from what Hive stores.
+# Bytes that are not valid UTF-8 (E30, E31, E33, E35) must be refused too: a value read as a
+# string would turn them into U+FFFD, which differs from what Hive stores.
 ACCEPTED = (
     "E01",
     "E02",
@@ -107,6 +115,7 @@ ACCEPTED = (
     "E25",
     "E26",
     "E32",
+    "E34",
 )
 SPARK_VALID = {c[0]: c[3] for c in CASES if c[0] in ACCEPTED}
 
@@ -149,20 +158,40 @@ def valid_spark_rows():
 NO_FINAL_LF = "E23"
 
 
+# Lines that cannot sit in the full fixture, because only the last line can lack a LF. Each is
+# measured on Hive and run through the Delta job on its own, after E01.
+SINGLE_ONLY = [
+    (
+        "E35",
+        b"21\x01val_\xff_noeol",
+        "",
+        (21, b"val_\xff_noeol"),
+        "last line without LF holding byte 0xFF",
+    ),
+]
+NOEOL_INVALID = "E35"
+
+
 def rejected_ids():
-    return [c[0] for c in CASES if c[0] not in SPARK_VALID and c[0] != NO_FINAL_LF]
+    return [c[0] for c in CASES + SINGLE_ONLY if c[0] not in SPARK_VALID and c[0] != NO_FINAL_LF]
+
+
+def _case(cid):
+    return next(c for c in CASES + SINGLE_ONLY if c[0] == cid)
 
 
 def single_case_hive_rows(cid):
     """Hive's expected rows for single_case_bytes(cid)."""
-    case = next(c for c in CASES if c[0] == cid)
-    return [[k, as_text(v)] for k, v in (CASES[0][3], case[3])]
+    return [[k, as_text(v)] for k, v in (CASES[0][3], _case(cid)[3])]
+
+
+def single_case_hive_rows_hex(cid):
+    return [[k, as_hex(v)] for k, v in (CASES[0][3], _case(cid)[3])]
 
 
 def single_case_bytes(cid):
     """E01 followed by one other line, with that line's own terminator."""
-    first = CASES[0]
-    case = next(c for c in CASES if c[0] == cid)
+    first, case = CASES[0], _case(cid)
     return raw(first[1]) + raw(first[2]) + raw(case[1]) + raw(case[2])
 
 
@@ -191,7 +220,7 @@ def table():
         "| Passes Delta job rules: expected Spark (key, value) |",
         "|---|---|---|---|---|",
     ]
-    for cid, line, end, (k, v), why in CASES:
+    for cid, line, end, (k, v), why in CASES + SINGLE_ONLY:
         shown = raw(line) + raw(end)
         sv = SPARK_VALID.get(cid)
         out.append(

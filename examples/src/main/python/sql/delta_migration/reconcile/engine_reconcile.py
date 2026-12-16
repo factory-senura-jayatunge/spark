@@ -507,12 +507,15 @@ def main():
         "kv1": os.path.join(w, "fixtures", "kv1.txt"),
         "edge": os.path.join(w, "fixtures", "edge_kv.txt"),
         "edge_valid": os.path.join(w, "fixtures", "edge_valid_kv.txt"),
+        "edge_noeol_bad": os.path.join(w, "fixtures", "edge_noeol_bad_kv.txt"),
     }
     shutil.copyfile(a.kv1, fixtures["kv1"])
     with open(fixtures["edge"], "wb") as f:
         f.write(edge_fixture.fixture_bytes())
     with open(fixtures["edge_valid"], "wb") as f:
         f.write(edge_fixture.valid_fixture_bytes())
+    with open(fixtures["edge_noeol_bad"], "wb") as f:
+        f.write(edge_fixture.single_case_bytes(edge_fixture.NOEOL_INVALID))
     report["fixtures"] = {
         k: {"sha256": sha256(v), "bytes": os.path.getsize(v)} for k, v in fixtures.items()
     }
@@ -537,7 +540,9 @@ def main():
     )
     probe = load(ppath) if prec["exit_code"] == 0 else None
     for fx, path in fixtures.items():
-        data[fx]["delta"] = run_delta(r, fx, path, a, capture)
+        # The Delta job sees edge_noeol_bad's line through the single-line runs (E5).
+        if fx != "edge_noeol_bad":
+            data[fx]["delta"] = run_delta(r, fx, path, a, capture)
     single = run_delta_singles(r, a, capture, "edge_single", edge_fixture.rejected_ids())
     noeol = run_delta_singles(r, a, capture, "edge_noeol", [edge_fixture.NO_FINAL_LF])
 
@@ -715,7 +720,7 @@ def main():
             "with an error, and creates no table" % len(edge_fixture.rejected_ids())
         ),
         single["setup_exit_code"] == 0
-        and len(cases) == len(edge_fixture.CASES) - len(edge_fixture.SPARK_VALID) - 1
+        and len(cases) == len(edge_fixture.rejected_ids())
         and all(c["exit_code"] != 0 and c["errors"] for c in cases.values())
         and single["table_exists_after"] is False,
         cases=cases,
@@ -745,6 +750,28 @@ def main():
         rows_vs_hive=nrows,
         bytes_vs_hive=nhex,
         history=None if nhist is None else {"measured": nhist[1], "expected": nhist[2]},
+    )
+    bid = edge_fixture.NOEOL_INVALID
+    h, m = data["edge_noeol_bad"]["hive"], data["edge_noeol_bad"]["model"]
+    bwant = edge_fixture.single_case_hive_rows(bid)
+    bwant_hex = edge_fixture.single_case_hive_rows_hex(bid)
+    ok = all(h[n]["exit_code"] == 0 and h[n]["capture"] for n in (1, 2))
+    bcmp = [compare_outputs(m[n], h[n]["capture"]) for n in (1, 2)] if ok else None
+    check(
+        results,
+        "E7",
+        "edge_noeol_bad",
+        "Hive on %s after E01 (last line without LF, byte 0xFF) equals the hand-derived rows "
+        "and the model, value bytes included, and the rerun doubles it" % bid,
+        ok
+        and all(c["all_equal"] for c in bcmp)
+        and multiset(bwant, h[1]["capture"]["rows"])["equal"]
+        and multiset(bwant_hex, h[1]["capture"]["rows_hex"])["equal"]
+        and h[2]["capture"]["count"] == 2 * len(bwant),
+        exit_codes=[h[n]["exit_code"] for n in (1, 2)],
+        compare=bcmp,
+        hive_rows_hex=h[1]["capture"]["rows_hex"] if ok else None,
+        expected_rows_hex=bwant_hex,
     )
     if probe:
         lines = []
