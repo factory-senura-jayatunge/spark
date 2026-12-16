@@ -76,8 +76,8 @@ def parse_int(field):
     return value if INT_MIN <= value <= INT_MAX else None
 
 
-def parse_text_table_file(data):
-    """Rows of a (key INT, value STRING) textfile table, in file order."""
+def parse_text_table_file_bytes(data):
+    """Rows of a (key INT, value STRING) textfile table, in file order, value as raw bytes."""
     lines = LINE_BREAK.split(data)
     if lines and lines[-1] == b"":
         lines.pop()
@@ -88,9 +88,23 @@ def parse_text_table_file(data):
         # Missing trailing columns read as NULL; extra fields are ignored.
         val_f = fields[1] if len(fields) > 1 else None
         key = None if key_f == NULL_SEQUENCE else parse_int(key_f)
-        value = None if val_f is None or val_f == NULL_SEQUENCE else val_f.decode("utf-8")
-        rows.append((key, value))
+        rows.append((key, None if val_f is None or val_f == NULL_SEQUENCE else val_f))
     return rows
+
+
+def decode_value(v):
+    # LazyString keeps the bytes. Reading them as a string, as Spark does when it collects
+    # them, turns each invalid UTF-8 sequence into U+FFFD.
+    return None if v is None else v.decode("utf-8", errors="replace")
+
+
+def hex_value(v):
+    return None if v is None else v.hex().upper()
+
+
+def parse_text_table_file(data):
+    """Rows of a (key INT, value STRING) textfile table, in file order."""
+    return [(k, decode_value(v)) for k, v in parse_text_table_file_bytes(data)]
 
 
 class Warehouse:
@@ -121,12 +135,15 @@ class Warehouse:
     def files(self):
         return sorted(os.listdir(self.table_dir))
 
-    def scan(self):
+    def scan_bytes(self):
         rows = []
         for name in self.files():
             with open(os.path.join(self.table_dir, name), "rb") as f:
-                rows.extend(parse_text_table_file(f.read()))
+                rows.extend(parse_text_table_file_bytes(f.read()))
         return rows
+
+    def scan(self):
+        return [(k, decode_value(v)) for k, v in self.scan_bytes()]
 
 
 def queries(src):
@@ -160,6 +177,7 @@ def run_workload(warehouse, input_path):
     created = warehouse.create_table_if_not_exists()
     loaded = warehouse.load_data_into(input_path)
     result, meta = queries(warehouse.scan())
+    result["rows_hex"] = [[k, hex_value(v)] for k, v in warehouse.scan_bytes()]
     meta.update(
         {
             "table_created": created,

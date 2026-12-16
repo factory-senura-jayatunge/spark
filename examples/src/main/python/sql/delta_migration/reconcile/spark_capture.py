@@ -38,6 +38,9 @@ def delta_builder(builder):
 def queries(spark, src_view="src"):
     q = lambda s: spark.sql(s.format(src=src_view)).collect()  # noqa: E731
     rows = [[r["key"], r["value"]] for r in q("SELECT key, value FROM {src}")]
+    # Collected strings are decoded, which turns invalid UTF-8 into U+FFFD on both engines.
+    # hex(value) shows the stored bytes themselves.
+    rows_hex = [[r["key"], r["vh"]] for r in q("SELECT key, hex(value) AS vh FROM {src}")]
     count = q("SELECT COUNT(*) AS c FROM {src}")[0]["c"]
     freq = [
         [r["key"], r["n"]]
@@ -51,6 +54,7 @@ def queries(spark, src_view="src"):
     joined = [list(r) for r in jdf.collect()]
     return {
         "rows": rows,
+        "rows_hex": rows_hex,
         "count": count,
         "frequencies": freq,
         "filtered": [[r["key"], r["value"]] for r in filt],

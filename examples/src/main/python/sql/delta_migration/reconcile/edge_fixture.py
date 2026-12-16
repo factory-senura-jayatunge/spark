@@ -13,7 +13,8 @@ version bundled by Spark 4.3.0, pom.xml hive.version) and Hadoop's LineReader:
   a leading '+' or '-' is accepted; any other non-digit (including a space) makes
   the value NULL; a '.' ends the integer part and the fraction is truncated if it
   is all digits; values outside INT range are NULL.
-- LazyString: the bytes are kept as is, so spaces and empty strings survive.
+- LazyString: the bytes are kept as is, so spaces, empty strings and bytes that are not
+  valid UTF-8 survive. A line given as bytes below is written to the file unchanged.
 - Hadoop LineReader: a line ends at LF, CR or CRLF; EOF ends an unterminated line.
 
 Usage: python3 -B edge_fixture.py OUT_FILE [--table]
@@ -23,7 +24,8 @@ import sys
 
 S = "\x01"
 NULL = None
-# (id, line text without terminator, terminator, expected Hive (key, value), why)
+# (id, line without terminator (text, or raw bytes), terminator, expected Hive (key, value), why)
+# An expected value given as bytes is what Hive stores, byte for byte.
 CASES = [
     ("E01", "1" + S + "val_1", "\n", (1, "val_1"), "plain row"),
     ("E02", "1" + S + "val_1", "\n", (1, "val_1"), "exact duplicate is kept"),
@@ -71,6 +73,15 @@ CASES = [
     ),
     ("E28", "\t3" + S + "val_3_tab", "\n", (NULL, "val_3_tab"), "tab before key: NULL"),
     ("E29", "3\u2028" + S + "val_3_ls", "\n", (NULL, "val_3_ls"), "U+2028 after key: NULL"),
+    (
+        "E30",
+        b"16\x01val_\xff_bad",
+        "\n",
+        (16, b"val_\xff_bad"),
+        "byte 0xFF, not valid UTF-8: Hive keeps the byte",
+    ),
+    ("E31", b"17\x01caf\xe9", "\n", (17, b"caf\xe9"), "Latin-1 cafe: Hive keeps byte 0xE9"),
+    ("E32", "18" + S + "caf\u00e9", "\n", (18, "caf\u00e9"), "UTF-8 cafe, valid non-ASCII value"),
     # E23 must stay the last line: it has no terminator.
     ("E23", "13" + S + "val_13_noeol", "", (13, "val_13_noeol"), "last line has no terminator"),
 ]
@@ -81,8 +92,36 @@ CASES = [
 # and store Hive's (key, value) for each, and refuse a file holding any other line except
 # E23 (checked on its own as E6). Refusing "+4" (E07) and "+3" (E24), which Hive reads as
 # 4 and 3, is allowed by the policy.
-ACCEPTED = ("E01", "E02", "E04", "E08", "E10", "E16", "E18", "E21", "E22", "E25", "E26")
+# Bytes that are not valid UTF-8 (E30, E31) must be refused too: a value read as a string
+# would turn them into U+FFFD, which differs from what Hive stores.
+ACCEPTED = (
+    "E01",
+    "E02",
+    "E04",
+    "E08",
+    "E10",
+    "E16",
+    "E18",
+    "E21",
+    "E22",
+    "E25",
+    "E26",
+    "E32",
+)
 SPARK_VALID = {c[0]: c[3] for c in CASES if c[0] in ACCEPTED}
+
+
+def raw(line):
+    return line if isinstance(line, bytes) else line.encode("utf-8")
+
+
+def as_text(v):
+    """A value as Spark returns it when collected: invalid UTF-8 becomes U+FFFD."""
+    return v.decode("utf-8", errors="replace") if isinstance(v, bytes) else v
+
+
+def as_hex(v):
+    return None if v is None else raw(v).hex().upper()
 
 
 def valid_cases():
@@ -90,11 +129,15 @@ def valid_cases():
 
 
 def valid_fixture_bytes():
-    return b"".join((line + "\n").encode("utf-8") for _, line, _, _, _ in valid_cases())
+    return b"".join(raw(line) + b"\n" for _, line, _, _, _ in valid_cases())
 
 
 def valid_hive_rows():
-    return [list(c[3]) for c in valid_cases()]
+    return [[c[3][0], as_text(c[3][1])] for c in valid_cases()]
+
+
+def valid_hive_rows_hex():
+    return [[c[3][0], as_hex(c[3][1])] for c in valid_cases()]
 
 
 def valid_spark_rows():
@@ -113,27 +156,35 @@ def rejected_ids():
 def single_case_hive_rows(cid):
     """Hive's expected rows for single_case_bytes(cid)."""
     case = next(c for c in CASES if c[0] == cid)
-    return [list(CASES[0][3]), list(case[3])]
+    return [[k, as_text(v)] for k, v in (CASES[0][3], case[3])]
 
 
 def single_case_bytes(cid):
     """E01 followed by one other line, with that line's own terminator."""
     first = CASES[0]
     case = next(c for c in CASES if c[0] == cid)
-    return (first[1] + first[2] + case[1] + case[2]).encode("utf-8")
+    return raw(first[1]) + raw(first[2]) + raw(case[1]) + raw(case[2])
 
 
 def fixture_bytes():
-    return b"".join((line + end).encode("utf-8") for _, line, end, _, _ in CASES)
+    return b"".join(raw(line) + raw(end) for _, line, end, _, _ in CASES)
 
 
 def expected_rows():
-    return [list(exp) for _, _, _, exp, _ in CASES]
+    return [[k, as_text(v)] for _, _, _, (k, v), _ in CASES]
+
+
+def expected_rows_hex():
+    return [[k, as_hex(v)] for _, _, _, (k, v), _ in CASES]
 
 
 def table():
     def show(k, v):
-        return "(%s, %s)" % ("NULL" if k is None else k, "NULL" if v is None else json.dumps(v))
+        if isinstance(v, bytes):
+            shown = "bytes " + as_hex(v)
+        else:
+            shown = "NULL" if v is None else json.dumps(v)
+        return "(%s, %s)" % ("NULL" if k is None else k, shown)
 
     out = [
         "| ID | Line bytes | Hive 2.3 text SerDe (key, value) | Why "
@@ -141,7 +192,7 @@ def table():
         "|---|---|---|---|---|",
     ]
     for cid, line, end, (k, v), why in CASES:
-        shown = (line + end).encode("utf-8")
+        shown = raw(line) + raw(end)
         sv = SPARK_VALID.get(cid)
         out.append(
             "| %s | `%s` | %s | %s | %s |"

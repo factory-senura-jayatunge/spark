@@ -49,6 +49,7 @@ PINNED = {
     "kv1.txt": "96e5b36ea409132ce366fc459df1644480c57c8979845ea773f39db172499fc4",
 }
 OUTPUTS = ("rows", "count", "frequencies", "filtered", "printed", "joined")
+BYTE_OUTPUTS = ("rows_hex",)
 SCHEMA = "spark_catalog.pilot_schema"
 TABLE = SCHEMA + ".pilot_src"
 VOLUME_INPUT = "/Volumes/spark_catalog/pilot_schema/pilot_vol/kv1.txt"
@@ -101,9 +102,12 @@ def multiset(a, b, limit=25):
 
 
 def compare_outputs(a, b):
+    # rows_hex (stored value bytes) exists in the model and in table captures, not in the
+    # job's own output file, so it is compared whenever both sides carry it.
+    keys = OUTPUTS + tuple(k for k in BYTE_OUTPUTS if k in a and k in b)
     out = {
         k: ({"equal": a[k] == b[k], "a": a[k], "b": b[k]} if k == "count" else multiset(a[k], b[k]))
-        for k in OUTPUTS
+        for k in keys
     }
     out["all_equal"] = all(v["equal"] for v in out.values())
     return out
@@ -643,6 +647,7 @@ def main():
     # ---- edge (full): Hive reads every line, the Delta job must reject the file
     h, m, d = data["edge"]["hive"], data["edge"]["model"], data["edge"]["delta"]
     hand = edge_fixture.expected_rows()
+    hand_hex = edge_fixture.expected_rows_hex()
     ok = all(h[n]["exit_code"] == 0 and h[n]["capture"] for n in (1, 2))
     check(
         results,
@@ -660,9 +665,12 @@ def main():
             "E1",
             "edge",
             "Hive equals the hand-derived SerDe table and the model (%d rows)" % len(hand),
-            cmp1["all_equal"] and multiset(hand, c1["rows"])["equal"],
+            cmp1["all_equal"]
+            and multiset(hand, c1["rows"])["equal"]
+            and multiset(hand_hex, c1["rows_hex"])["equal"],
             compare=cmp1,
             vs_hand_table=multiset(hand, c1["rows"]),
+            vs_hand_table_bytes=multiset(hand_hex, c1["rows_hex"]),
         )
         cmp2 = compare_outputs(m[2], c2)
         check(
@@ -712,11 +720,14 @@ def main():
         and single["table_exists_after"] is False,
         cases=cases,
         table_exists_after=single["table_exists_after"],
+        stored_rows_hex=(single["capture"] or {}).get("rows_hex"),
     )
     nid = edge_fixture.NO_FINAL_LF
     ncap, ncase = noeol["capture"], noeol["cases"][nid]
     nwant = edge_fixture.single_case_hive_rows(nid)
     nrows = multiset(nwant, ncap["rows"]) if ncap and ncap.get("exists") else None
+    nwant_hex = [[k, edge_fixture.as_hex(v)] for k, v in nwant]
+    nhex = multiset(nwant_hex, ncap["rows_hex"]) if nrows else None
     nhist = history_check(ncap["meta"]["history"], 1, len(nwant)) if nrows else None
     check(
         results,
@@ -728,9 +739,11 @@ def main():
         and ncase["exit_code"] == 0
         and nrows is not None
         and nrows["equal"]
+        and nhex["equal"]
         and nhist[0],
         case=ncase,
         rows_vs_hive=nrows,
+        bytes_vs_hive=nhex,
         history=None if nhist is None else {"measured": nhist[1], "expected": nhist[2]},
     )
     if probe:
@@ -739,7 +752,8 @@ def main():
             lines.append(
                 {
                     "id": case[0],
-                    "hive": list(case[3]),
+                    "hive": [case[3][0], edge_fixture.as_text(case[3][1])],
+                    "hive_value_hex": edge_fixture.as_hex(case[3][1]),
                     "spark_line": line["line"],
                     "spark_fields": line["n_fields"],
                     "spark_try_cast": line["try_cast_int"],
@@ -762,6 +776,7 @@ def main():
     h, m, d = data["edge_valid"]["hive"], data["edge_valid"]["model"], data["edge_valid"]["delta"]
     hive_exp, spark_exp = edge_fixture.valid_hive_rows(), edge_fixture.valid_spark_rows()
     spark_model, _ = hive_model.queries([tuple(x) for x in spark_exp])
+    spark_model["rows_hex"] = [[k, edge_fixture.as_hex(v)] for k, v in spark_exp]
     ok = all(h[n]["exit_code"] == 0 and h[n]["capture"] for n in (1, 2))
     check(
         results,
@@ -783,6 +798,7 @@ def main():
             ),
             cmp["all_equal"]
             and multiset(hive_exp, h[1]["capture"]["rows"])["equal"]
+            and multiset(edge_fixture.valid_hive_rows_hex(), h[1]["capture"]["rows_hex"])["equal"]
             and compare_outputs(m[2], h[2]["capture"])["all_equal"],
             compare=cmp,
         )
