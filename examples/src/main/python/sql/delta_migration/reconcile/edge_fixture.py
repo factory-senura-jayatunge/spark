@@ -126,7 +126,9 @@ def raw(line):
 
 def as_text(v):
     """A value as Spark returns it when collected: invalid UTF-8 becomes U+FFFD."""
-    return v.decode("utf-8", errors="replace") if isinstance(v, bytes) else v
+    from hive_model import decode_value
+
+    return decode_value(v) if isinstance(v, bytes) else v
 
 
 def as_hex(v):

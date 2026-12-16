@@ -92,10 +92,44 @@ def parse_text_table_file_bytes(data):
     return rows
 
 
+def _utf8_size(b):
+    if b < 0x80:
+        return 1
+    if 0xC2 <= b <= 0xDF:
+        return 2
+    if 0xE0 <= b <= 0xEF:
+        return 3
+    if 0xF0 <= b <= 0xF4:
+        return 4
+    return 0
+
+
 def decode_value(v):
-    # LazyString keeps the bytes. Reading them as a string, as Spark does when it collects
-    # them, turns each invalid UTF-8 sequence into U+FFFD.
-    return None if v is None else v.decode("utf-8", errors="replace")
+    """The value as Spark returns it when collected, from the bytes LazyString keeps.
+
+    Each invalid sequence becomes one U+FFFD: a byte that cannot start a sequence, or a lead
+    byte together with the continuation bytes (0x80-0xBF) it claims. This differs from
+    Python's errors="replace" for an encoded surrogate (ED A0 80), which Spark 4.3.0
+    returned as one U+FFFD. Stored bytes are compared separately, through hex(value).
+    """
+    if v is None:
+        return None
+    out, i, n = [], 0, len(v)
+    while i < n:
+        size = _utf8_size(v[i])
+        if size:
+            try:
+                out.append(v[i : i + size].decode("utf-8"))
+                i += size
+                continue
+            except UnicodeDecodeError:
+                pass
+        j = i + 1
+        while size and j < min(n, i + size) and 0x80 <= v[j] <= 0xBF:
+            j += 1
+        out.append("\ufffd")
+        i = j
+    return "".join(out)
 
 
 def hex_value(v):
