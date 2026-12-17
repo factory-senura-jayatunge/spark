@@ -2,7 +2,9 @@ name: delta-migration-reconcile
 
 # Reruns the Hive to Delta engine reconciliation on open-source Spark and Delta:
 # the original hive.py twice (measured append), the Delta job twice on one table,
-# the Python models, the edge-case fixtures and the balance test.
+# the Python models, the edge-case fixtures and the balance test. It also compiles the original
+# Scala and Java Hive examples against the PySpark jars, runs each twice and checks every table
+# they leave behind.
 # Databricks parity is not covered by this check.
 
 on:
@@ -27,6 +29,9 @@ jobs:
       HIVE_DELTA: examples/src/main/python/sql/hive_delta.py
       HIVE_PY: examples/src/main/python/sql/hive.py
       KV1: examples/src/main/resources/kv1.txt
+      JVM_DIR: examples/src/main/python/sql/delta_migration/jvm_examples
+      SCALA_EXAMPLE: examples/src/main/scala/org/apache/spark/examples/sql/hive/SparkHiveExample.scala
+      JAVA_EXAMPLE: examples/src/main/java/org/apache/spark/examples/sql/hive/JavaSparkHiveExample.java
       SPARK_LOCAL_IP: 127.0.0.1
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
@@ -38,6 +43,8 @@ jobs:
             .github/workflows
             examples/src/main/python/sql
             examples/src/main/resources
+            examples/src/main/scala/org/apache/spark/examples/sql/hive
+            examples/src/main/java/org/apache/spark/examples/sql/hive
           sparse-checkout-cone-mode: true
 
       - name: Use the harness from this checkout, or fetch it from migration/delta-reconcile
@@ -149,6 +156,31 @@ jobs:
           mkdir -p "$RUNNER_TEMP/balance"
           BALANCE_SPARK_SCRATCH="$RUNNER_TEMP/balance" python -B "$BALANCE_DIR/test_spark_balance.py" -v
 
+      - name: Test the JVM example harness (no Spark needed)
+        run: python -B "$JVM_DIR/test_jvm_examples.py" -v
+
+      - name: Measure the original Scala and Java Hive examples
+        run: |
+          python -B "$JVM_DIR/jvm_examples.py" \
+            --workdir "$RUNNER_TEMP/jvm-examples" --kv1 "$KV1" \
+            --scala-src "$SCALA_EXAMPLE" --java-src "$JAVA_EXAMPLE" \
+            --python-captures "$RUNNER_TEMP/engine-reconcile/kv1"
+
+      - name: Summarize the JVM example checks
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, os
+          p = os.path.join(os.environ["RUNNER_TEMP"], "jvm-examples", "results.json")
+          if not os.path.isfile(p):
+              raise SystemExit("no results.json")
+          r = json.load(open(p))
+          for c in r["checks"]:
+              print("%-4s %-6s %-5s %s" % (c["id"], c["variant"], c["result"], c["check"]))
+          print("private /tmp:", r["private_tmp"])
+          print("overall:", r["overall"], "failed:", r["failed"])
+          PY
+
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
@@ -157,4 +189,5 @@ jobs:
           path: |
             ${{ runner.temp }}/engine-reconcile
             ${{ runner.temp }}/balance
+            ${{ runner.temp }}/jvm-examples
           if-no-files-found: warn
