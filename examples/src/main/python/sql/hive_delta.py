@@ -106,8 +106,10 @@ def load_snapshot(spark, path):
         # U+FFFD, while Hive stores the raw bytes. Such files are refused.
         F.sum(F.when(~F.is_valid_utf8("line"), 1).otherwise(0)).alias("bad_utf8"),
     ).head()
-    # File size from metadata only; the file content is not read by this query.
-    file_bytes = spark.read.format("binaryFile").load(path).select("length").head()["length"]
+    # File size from metadata only; the file content is not read by this query. The
+    # binaryFile source lists no row for a file of zero bytes.
+    size_row = spark.read.format("binaryFile").load(path).select("length").head()
+    file_bytes = size_row["length"] if size_row is not None else 0
     rows = stats["rows"]
     if file_bytes == 0 or rows == 0:
         raise ValueError("input file is empty")
