@@ -1,0 +1,5 @@
+case	expected	result	run_id	result_state	error
+all_grants_first_run	pass	pass	<perm_run_1_id>	SUCCESS	-
+existing_table_without_CREATE_TABLE	fail	pass	<perm_run_2_id>	SUCCESS	-
+existing_table_without_READ_VOLUME	fail	fail	<perm_run_3_id>	FAILED	[UNAUTHORIZED_ACCESS] Unauthorized access: PERMISSION_DENIED: Principal '<sp_display_name>' does not have READ VOLUME on Volume 'workspace.hive_delta_perm.perm_input'. SQLSTATE: 42501
+new_table_without_CREATE_TABLE	fail	fail	<perm_run_4_id>	FAILED	[UNAUTHORIZED_ACCESS] Unauthorized access: PERMISSION_DENIED: Principal '<sp_display_name>' does not have CREATE TABLE on Schema 'workspace.hive_delta_perm'. SQLSTATE: 42501

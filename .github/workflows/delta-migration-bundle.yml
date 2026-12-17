@@ -1,8 +1,10 @@
 name: delta-migration-bundle
 
 # Runs the offline checks for the Databricks Asset Bundle draft of the Delta
-# migration pilot: the bundle checker and its mutation test. Neither needs
-# Spark, a Databricks workspace or any credentials.
+# migration pilot: the bundle checker and its mutation test, then the same for
+# the Free Edition bundle, and a replay of the Free Edition reconciliation from
+# its recorded results. None of them needs Spark, a Databricks workspace or any
+# credentials.
 # Databricks parity is not covered by this check.
 
 on:
@@ -32,6 +34,7 @@ jobs:
           sparse-checkout: |
             .github/workflows
             examples/src/main/python/sql
+            examples/src/main/resources
           sparse-checkout-cone-mode: true
 
       - name: Set up Python
@@ -54,6 +57,35 @@ jobs:
           python -I -B "$BUNDLE_DIR/test_check_bundle.py" \
             --workdir "$RUNNER_TEMP/bundle/mutants" --out "$RUNNER_TEMP/bundle/mutants.json"
 
+      - name: Check the Free Edition bundle against the reviewed bundle
+        run: |
+          python -I -B "$BUNDLE_DIR/free_edition/check_free_bundle.py" \
+            --out "$RUNNER_TEMP/bundle/free_check.json"
+
+      - name: Run the Free Edition checker's mutation test
+        run: |
+          python -I -B "$BUNDLE_DIR/free_edition/test_check_free_bundle.py" \
+            --workdir "$RUNNER_TEMP/bundle/free_mutants" \
+            --out "$RUNNER_TEMP/bundle/free_mutants.json"
+
+      - name: Replay the Free Edition reconciliation from the recorded results
+        working-directory: examples/src/main/python/sql/delta_migration_bundle/free_edition
+        run: |
+          python -I -B reconcile_databricks.py --kv1 ../../../../resources/kv1.txt \
+            --hive-delta ../../hive_delta.py \
+            --deployed-sha256 results/deployed_python_file.sha256 \
+            --hive-run1 results/hive/hive_capture_run1.json \
+            --hive-run2 results/hive/hive_capture_run2.json \
+            --before-run1 results/before_run1/capture.json \
+            --run results/run1 --run results/run2 \
+            --run1-version-after-run2 results/run2/capture_run1_version.json \
+            --out "$RUNNER_TEMP/bundle/free_reconcile.json"
+
+      - name: Run the reconciliation's planted-fault test
+        run: |
+          python -I -B "$BUNDLE_DIR/free_edition/test_reconcile_databricks.py" \
+            --out "$RUNNER_TEMP/bundle/free_reconcile_faults.json"
+
       - name: Keep the check results
         if: always()
         uses: actions/upload-artifact@v4
@@ -62,4 +94,5 @@ jobs:
           path: |
             ${{ runner.temp }}/bundle/check.json
             ${{ runner.temp }}/bundle/mutants.json
+            ${{ runner.temp }}/bundle/free_*.json
           if-no-files-found: warn

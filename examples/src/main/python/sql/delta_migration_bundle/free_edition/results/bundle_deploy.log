@@ -1,0 +1,25 @@
+=== first attempt, before the deploying user had the servicePrincipal.user role
+Bundle "hive_delta_pilot_free" path: /Workspace/Users/<user>/.bundle/hive_delta_pilot_free/free
+Uploading bundle files to /Workspace/Users/<user>/.bundle/hive_delta_pilot_free/free/files...
+Current Deployment Version: https://<workspace>/deployments/<deployment_id>?version=1
+Error: cannot create resources.jobs.hive_delta_pilot: Cannot bind the service principal provided in 'run_as' field (<sp_display_name>) to the job. The user creating or updating the job must have 'servicePrincipal.user' role on the service principal. (403 PERMISSION_DENIED)
+
+Endpoint: POST https://<workspace>/api/2.2/jobs/create
+HTTP Status: 403 Forbidden
+API error_code: PERMISSION_DENIED
+API message: Cannot bind the service principal provided in 'run_as' field (<sp_display_name>) to the job. The user creating or updating the job must have 'servicePrincipal.user' role on the service principal.
+
+Error: cannot create resources.jobs.hive_delta_pilot.permissions: dependency failed: resources.jobs.hive_delta_pilot
+
+Files: 38 uploaded, 0 deleted
+=== second attempt, after granting that role
+Uploading bundle files to /Workspace/Users/<user>/.bundle/hive_delta_pilot_free/free/files...
+Current Deployment Version: https://<workspace>/deployments/<deployment_id>?version=2
+Created jobs.hive_delta_pilot
+Created jobs.hive_delta_pilot.permissions
+Files: 0 uploaded, 0 deleted
+Resources: 2 created, 0 changed, 0 deleted, 0 unchanged
+=== redeploy after merging delta-migration, with hive_delta.py sha256 bd49e566
+Uploading bundle files to /Workspace/Users/<user>/.bundle/hive_delta_pilot_free/free/files...
+Files: 43 uploaded, 0 deleted
+Resources: 0 created, 0 changed, 0 deleted, 2 unchanged

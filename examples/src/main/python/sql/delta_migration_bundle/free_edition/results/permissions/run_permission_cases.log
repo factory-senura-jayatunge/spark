@@ -1,0 +1,27 @@
+=== all four grants, first run creates the table
+--- case all_grants_first_run (expected: pass), table exists before: false
+run <perm_run_1_id> SUCCESS, result pass
+=== existing table, without CREATE TABLE
+remove CREATE_TABLE on schema workspace.hive_delta_perm
+--- case existing_table_without_CREATE_TABLE (expected: fail), table exists before: true
+run <perm_run_2_id> SUCCESS, result pass
+add CREATE_TABLE on schema workspace.hive_delta_perm
+=== existing table, without READ VOLUME
+remove READ_VOLUME on volume workspace.hive_delta_perm.perm_input
+--- case existing_table_without_READ_VOLUME (expected: fail), table exists before: true
+run <perm_run_3_id> FAILED, result fail: [UNAUTHORIZED_ACCESS] Unauthorized access: PERMISSION_DENIED: Principal '<sp_display_name>' does not have READ VOLUME on Volume 'workspace.hive_delta_perm.perm_input'. SQLSTATE: 42501
+add READ_VOLUME on volume workspace.hive_delta_perm.perm_input
+=== new table, without CREATE TABLE
+dropped workspace.hive_delta_perm.pilot_src
+remove CREATE_TABLE on schema workspace.hive_delta_perm
+--- case new_table_without_CREATE_TABLE (expected: fail), table exists before: false
+run <perm_run_4_id> FAILED, result fail: [UNAUTHORIZED_ACCESS] Unauthorized access: PERMISSION_DENIED: Principal '<sp_display_name>' does not have CREATE TABLE on Schema 'workspace.hive_delta_perm'. SQLSTATE: 42501
+add CREATE_TABLE on schema workspace.hive_delta_perm
+=== results
+case	expected	result	run_id	result_state	error
+all_grants_first_run	pass	pass	<perm_run_1_id>	SUCCESS	-
+existing_table_without_CREATE_TABLE	fail	pass	<perm_run_2_id>	SUCCESS	-
+existing_table_without_READ_VOLUME	fail	fail	<perm_run_3_id>	FAILED	[UNAUTHORIZED_ACCESS] Unauthorized access: PERMISSION_DENIED: Principal '<sp_display_name>' does not have READ VOLUME on Volume 'workspace.hive_delta_perm.perm_input'. SQLSTATE: 42501
+new_table_without_CREATE_TABLE	fail	fail	<perm_run_4_id>	FAILED	[UNAUTHORIZED_ACCESS] Unauthorized access: PERMISSION_DENIED: Principal '<sp_display_name>' does not have CREATE TABLE on Schema 'workspace.hive_delta_perm'. SQLSTATE: 42501
+1 case(s) did not end as expected
+restored the proposed grants on workspace.hive_delta_perm

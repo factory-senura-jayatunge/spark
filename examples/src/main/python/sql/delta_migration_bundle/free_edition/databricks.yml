@@ -1,0 +1,92 @@
+#
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+# Databricks Free Edition variant of ../databricks.yml, for a demo run only.
+#
+# Same job, script, arguments, run_as and limits as the reviewed bundle. Only the
+# compute differs: Free Edition has serverless compute only, so the task uses a
+# serverless environment instead of a job cluster. The environment installs no
+# packages. check_free_bundle.py fails if anything else drifts from ../databricks.yml.
+# The workspace comes from a CLI profile, never from this file. The service
+# principal is passed at deploy time with --var. See README.md.
+
+bundle:
+  name: hive_delta_pilot_free
+
+variables:
+  catalog:
+    description: "Catalog that holds the pilot schema. In Free Edition, the workspace catalog."
+  pilot_schema:
+    description: "New, isolated schema used only by this pilot. Simple identifier."
+  volume:
+    description: "Managed volume in the pilot schema that holds only kv1.txt. Simple identifier."
+  pilot_sp_application_id:
+    description: "Application ID of the pilot-only service principal the job runs as."
+
+run_as:
+  service_principal_name: "${var.pilot_sp_application_id}"
+
+# The bundle folder stays in the deploying user's home (the CLI default). This gives the
+# service principal read access to it and view access to the job, and nothing else.
+# Workspace admins, the deploying user's group in Free Edition, keep CAN_MANAGE.
+permissions:
+  - level: "CAN_MANAGE"
+    group_name: "admins"
+  - level: "CAN_VIEW"
+    service_principal_name: "${var.pilot_sp_application_id}"
+
+# The job runs ../../hive_delta.py, which sits outside the bundle folder.
+sync:
+  paths:
+    - ../..
+
+resources:
+  jobs:
+    hive_delta_pilot:
+      name: "pilot-hive-to-delta-${var.pilot_schema}"
+      description: "Free Edition demo of the reviewed pilot job. Reads kv1.txt from a pilot-only Unity Catalog volume and overwrites the pilot-only Delta table pilot_src. Filter and join results stay in the Spark session."
+      tags:
+        pilot: "bank-hive-delta"
+        status: "free-edition-demo"
+      max_concurrent_runs: 1
+      timeout_seconds: 3600
+      environments:
+        - environment_key: "serverless_no_packages"
+          spec:
+            environment_version: "4"
+      tasks:
+        - task_key: "hive_delta_pilot"
+          description: "Load kv1.txt into pilot_src with overwrite, then run the count, key < 10 filter and records join in session."
+          environment_key: "serverless_no_packages"
+          spark_python_task:
+            python_file: "../../hive_delta.py"
+            parameters:
+              - "--input"
+              - "/Volumes/${var.catalog}/${var.pilot_schema}/${var.volume}/kv1.txt"
+              - "--table"
+              - "${var.catalog}.${var.pilot_schema}.pilot_src"
+          max_retries: 0
+          timeout_seconds: 3600
+
+targets:
+  free:
+    default: true
+    variables:
+      catalog: "workspace"
+      pilot_schema: "hive_delta_pilot"
+      volume: "pilot_input"
+      pilot_sp_application_id: "<free_pilot_sp_application_id>"

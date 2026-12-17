@@ -1,0 +1,15 @@
+Warning: workspace folder has permissions not configured in bundle
+
+The following permissions apply to the workspace folder at "/Workspace/Users/<user>/.bundle/hive_delta_pilot_free/free" but are not configured in the bundle:
+- level: CAN_MANAGE, user_name: <user>
+
+Add them to your bundle permissions or remove them from the folder.
+See https://<workspace>/dev-tools/bundles/permissions
+
+Name: hive_delta_pilot_free
+Target: free
+Workspace:
+  User: <user>
+  Path: /Workspace/Users/<user>/.bundle/hive_delta_pilot_free/free
+
+Found 1 warning

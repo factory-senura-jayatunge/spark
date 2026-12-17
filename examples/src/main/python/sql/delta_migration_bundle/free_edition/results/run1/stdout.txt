@@ -1,0 +1,67 @@
++---+-------+
+|key|  value|
++---+-------+
+|238|val_238|
+| 86| val_86|
+|311|val_311|
+| 27| val_27|
+|165|val_165|
+|409|val_409|
+|255|val_255|
+|278|val_278|
+| 98| val_98|
+|484|val_484|
+|265|val_265|
+|193|val_193|
+|401|val_401|
+|150|val_150|
+|273|val_273|
+|224|val_224|
+|369|val_369|
+| 66| val_66|
+|128|val_128|
+|213|val_213|
++---+-------+
+only showing top 20 rows
++--------+
+|COUNT(*)|
++--------+
+|     500|
++--------+
+
+Key: 0, Value: val_0
+Key: 0, Value: val_0
+Key: 0, Value: val_0
+Key: 2, Value: val_2
+Key: 4, Value: val_4
+Key: 5, Value: val_5
+Key: 5, Value: val_5
+Key: 5, Value: val_5
+Key: 8, Value: val_8
+Key: 9, Value: val_9
++-----+-------+-----+-------+
+|r_key|r_value|s_key|s_value|
++-----+-------+-----+-------+
+|    2|  val_2|    2|  val_2|
+|    4|  val_4|    4|  val_4|
+|    5|  val_5|    5|  val_5|
+|    8|  val_8|    8|  val_8|
+|    9|  val_9|    9|  val_9|
+|   10| val_10|   10| val_10|
+|   11| val_11|   11| val_11|
+|   12| val_12|   12| val_12|
+|    5|  val_5|    5|  val_5|
+|   12| val_12|   12| val_12|
+|    5|  val_5|    5|  val_5|
+|   15| val_15|   15| val_15|
+|   17| val_17|   17| val_17|
+|   18| val_18|   18| val_18|
+|   19| val_19|   19| val_19|
+|   20| val_20|   20| val_20|
+|   24| val_24|   24| val_24|
+|   15| val_15|   15| val_15|
+|   18| val_18|   18| val_18|
+|   24| val_24|   24| val_24|
++-----+-------+-----+-------+
+only showing top 20 rows
+
