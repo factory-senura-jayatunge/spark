@@ -76,7 +76,9 @@ GRANT USE SCHEMA ON SCHEMA <catalog>.<pilot_schema> TO `<pilot_reviewers_group>`
 GRANT SELECT ON TABLE <catalog>.<pilot_schema>.pilot_src TO `<pilot_reviewers_group>`;
 ```
 
-The script runs `CREATE TABLE IF NOT EXISTS` on every run, so the service principal needs `CREATE TABLE` on the pilot schema. The first run creates `pilot_src`, so the service principal owns it. Ownership is expected to cover reading the table's schema and the data-only overwrite on later runs, but that is not guaranteed and was not tested. A tighter option is for the admin to create `pilot_src` and grant the service principal only `SELECT` and `MODIFY` on it. Whether `CREATE TABLE IF NOT EXISTS` still needs `CREATE TABLE` on the schema when the table exists is untested, so that option keeps the schema grant too.
+The script runs `CREATE TABLE IF NOT EXISTS` on every run, so the service principal needs `CREATE TABLE` on the pilot schema. The first run creates `pilot_src`, so the service principal owns it. Ownership is expected to cover reading the table's schema and the data-only overwrite on later runs, but that is not guaranteed and was not tested. A tighter option is for the admin to create `pilot_src` and grant the service principal only `SELECT` and `MODIFY` on it. Whether `CREATE TABLE IF NOT EXISTS` still needs `CREATE TABLE` on the schema when the table exists is untested on Databricks, so that option keeps the schema grant too.
+
+Tested on open-source Unity Catalog v0.8.0, not Databricks (see `uc_oss/README.md`). With the four service principal grants above and nothing else, a test user ran the job twice: 500 rows and one overwrite per run. Without `USE CATALOG`, `USE SCHEMA` or `CREATE TABLE`, the run that has to create `pilot_src` failed with HTTP 403. Without `USE CATALOG` or `USE SCHEMA`, a later run failed too. Once `pilot_src` existed, the job ran without `CREATE TABLE`. `READ VOLUME` was enforced on the volume API but not on the job's read of `kv1.txt`, because the open-source Spark connector reads the file as a plain path. Databricks parity unverified.
 
 Workspace and job permissions, also proposed and not granted: the service principal gets `CAN READ` on the target's `root_path` folder. `<pilot_admin_group>` gets `CAN MANAGE` on the job and the Service Principal User role on the service principal, which setting `run_as` requires. `<pilot_reviewers_group>` gets `CAN VIEW` on the job. The bundle has no `permissions` block, so deploying it grants nothing.
 
@@ -98,5 +100,5 @@ The workflow `.github/workflows/delta-migration-bundle.yml` runs both commands o
 ## Not verified
 
 - That Databricks accepts this bundle: field names, `sync.paths` with `..`, variables inside `run_as`, and the cluster settings.
-- That the proposed grants are enough, and no more than needed, for the script's `CREATE TABLE IF NOT EXISTS`, schema check and data-only overwrite.
-- Any behavior on Databricks, Unity Catalog or Photon. Databricks parity unverified.
+- That the proposed grants are enough, and no more than needed, on Databricks, for the script's `CREATE TABLE IF NOT EXISTS`, schema check and data-only overwrite. The open-source Unity Catalog test in `uc_oss/` is not Databricks.
+- Any behavior on Databricks, Databricks Unity Catalog or Photon. Databricks parity unverified.

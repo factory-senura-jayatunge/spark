@@ -1,0 +1,12 @@
+case	expected	result	exit	output_check	error
+volume_api_with_READ_VOLUME	pass	pass	get=0 creds=0	-	-
+volume_api_without_READ_VOLUME	fail	fail	get=1 creds=1	-	-
+all_grants_first_run	pass	pass	exit=0	ok	-
+all_grants_second_run	pass	pass	exit=0	ok	-
+existing_table_without_CREATE_TABLE	fail	pass	exit=0	ok	-
+existing_table_without_USE_CATALOG	fail	fail	exit=1	-	: java.io.IOException: Failed to load table uc_test_catalog.uc_test_pilot.pilot_src (HTTP 403): {"error":{"message":"Access denied.","type":"PermissionDeniedException","code":403,"stack":null}}
+existing_table_without_USE_SCHEMA	fail	fail	exit=1	-	: java.io.IOException: Failed to load table uc_test_catalog.uc_test_pilot.pilot_src (HTTP 403): {"error":{"message":"Access denied.","type":"PermissionDeniedException","code":403,"stack":null}}
+new_table_without_USE_CATALOG	fail	fail	exit=1	-	: java.io.IOException: Failed to create staging table uc_test_catalog.uc_test_pilot.pilot_src (HTTP 403): {"error":{"message":"Access denied.","type":"PermissionDeniedException","code":403,"stack":null}}
+new_table_without_USE_SCHEMA	fail	fail	exit=1	-	: java.io.IOException: Failed to create staging table uc_test_catalog.uc_test_pilot.pilot_src (HTTP 403): {"error":{"message":"Access denied.","type":"PermissionDeniedException","code":403,"stack":null}}
+new_table_without_CREATE_TABLE	fail	fail	exit=1	-	: java.io.IOException: Failed to create staging table uc_test_catalog.uc_test_pilot.pilot_src (HTTP 403): {"error":{"message":"Access denied.","type":"PermissionDeniedException","code":403,"stack":null}}
+new_table_without_READ_VOLUME	fail	pass	exit=0	ok	-
