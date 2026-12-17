@@ -4,7 +4,8 @@ name: delta-migration-reconcile
 # the original hive.py twice (measured append), the Delta job twice on one table,
 # the Python models, the edge-case fixtures and the balance test. It also compiles the original
 # Scala and Java Hive examples against the PySpark jars, runs each twice and checks every table
-# they leave behind.
+# they leave behind. Their Delta versions (SparkHiveDeltaExample.scala, JavaSparkHiveDeltaExample.java)
+# run the same way, as black boxes, and are checked against the measured Hive results.
 # Databricks parity is not covered by this check.
 
 on:
@@ -32,6 +33,8 @@ jobs:
       JVM_DIR: examples/src/main/python/sql/delta_migration/jvm_examples
       SCALA_EXAMPLE: examples/src/main/scala/org/apache/spark/examples/sql/hive/SparkHiveExample.scala
       JAVA_EXAMPLE: examples/src/main/java/org/apache/spark/examples/sql/hive/JavaSparkHiveExample.java
+      SCALA_DELTA_EXAMPLE: examples/src/main/scala/org/apache/spark/examples/sql/hive/SparkHiveDeltaExample.scala
+      JAVA_DELTA_EXAMPLE: examples/src/main/java/org/apache/spark/examples/sql/hive/JavaSparkHiveDeltaExample.java
       SPARK_LOCAL_IP: 127.0.0.1
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
@@ -65,6 +68,26 @@ jobs:
           fi
           git status --short
           sha256sum "$HIVE_PY" "$KV1" "$HIVE_DELTA"
+
+      - name: Use the Delta example sources from this checkout, or fetch them from their branches
+        run: |
+          # The Scala and Java Delta versions are added by their own pull requests. When this
+          # checkout does not have one, only that file is taken from its branch
+          # (migration/delta-scala or migration/delta-java). The sources are compiled and run,
+          # never edited.
+          fetch() {
+            if [ -f "$2" ]; then
+              echo "$1=this checkout" >> "$GITHUB_ENV"
+            else
+              git fetch --depth=1 --no-tags origin "$3"
+              git checkout FETCH_HEAD -- "$2"
+              echo "$1=$3 at $(git rev-parse FETCH_HEAD)" >> "$GITHUB_ENV"
+            fi
+          }
+          fetch SCALA_DELTA_SOURCE "$SCALA_DELTA_EXAMPLE" migration/delta-scala
+          fetch JAVA_DELTA_SOURCE "$JAVA_DELTA_EXAMPLE" migration/delta-java
+          git status --short
+          sha256sum "$SCALA_EXAMPLE" "$JAVA_EXAMPLE" "$SCALA_DELTA_EXAMPLE" "$JAVA_DELTA_EXAMPLE"
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -159,11 +182,12 @@ jobs:
       - name: Test the JVM example harness (no Spark needed)
         run: python -B "$JVM_DIR/test_jvm_examples.py" -v
 
-      - name: Measure the original Scala and Java Hive examples
+      - name: Measure the original Scala and Java Hive examples and reconcile their Delta versions
         run: |
           python -B "$JVM_DIR/jvm_examples.py" \
             --workdir "$RUNNER_TEMP/jvm-examples" --kv1 "$KV1" \
             --scala-src "$SCALA_EXAMPLE" --java-src "$JAVA_EXAMPLE" \
+            --scala-delta-src "$SCALA_DELTA_EXAMPLE" --java-delta-src "$JAVA_DELTA_EXAMPLE" \
             --python-captures "$RUNNER_TEMP/engine-reconcile/kv1"
 
       - name: Summarize the JVM example checks
@@ -176,8 +200,10 @@ jobs:
               raise SystemExit("no results.json")
           r = json.load(open(p))
           for c in r["checks"]:
-              print("%-4s %-6s %-5s %s" % (c["id"], c["variant"], c["result"], c["check"]))
+              print("%-4s %-11s %-5s %s" % (c["id"], c["variant"], c["result"], c["check"]))
           print("private /tmp:", r["private_tmp"])
+          print("scala delta source:", os.environ.get("SCALA_DELTA_SOURCE"))
+          print("java delta source:", os.environ.get("JAVA_DELTA_SOURCE"))
           print("overall:", r["overall"], "failed:", r["failed"])
           PY
 

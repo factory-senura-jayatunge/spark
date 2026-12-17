@@ -130,5 +130,65 @@ class SrcMatchTest(unittest.TestCase):
         self.assertFalse(E.src_matches(self.table(rows, 99), M.expected_src(rows, 1, 100))[0])
 
 
+class DeltaCheckTest(unittest.TestCase):
+    def test_history_ok(self):
+        def t(sizes):
+            return {
+                "history": [
+                    {"version": i, "operation": "W", "rows_at_version": s}
+                    for i, s in enumerate(sizes)
+                ]
+            }
+
+        self.assertTrue(E.history_ok(t([0, 500, 500]), 500)[0])
+        self.assertFalse(E.history_ok(t([0, 500, 1000]), 500)[0])
+        self.assertFalse(E.history_ok(t([0, 500, 0]), 500)[0])
+        self.assertFalse(E.history_ok({}, 500)[0])
+
+    def test_without_hex_follows_schema_order(self):
+        t = {"schema": "struct<value:string,key:int>", "rows": [["val_1", "76616C5F31", 1]]}
+        self.assertEqual(E.without_hex(t), [["val_1", 1]])
+        t = {"schema": "struct<id:bigint>", "rows": [[3]]}
+        self.assertEqual(E.without_hex(t), [[3]])
+
+    def test_job_output_ok(self):
+        rows = M.parse_kv1(b"1\x01val_1\n3\x01val_3\n")
+        m = M.expected_src(rows, 1, 100)
+        src = SrcMatchTest.table(None, rows, 100)
+        src["count"] = 2
+        part = {
+            "schema": "struct<value:string,key:int>",
+            "rows": [["val_1", "76616C5F31", 1], ["val_3", "76616C5F33", 3]],
+            "count": 2,
+            "partition_columns": ["key"],
+        }
+        cap = {"tables": {"pilot_src": src, "pilot_part": part}}
+        job = {
+            "rows": [[1, "val_1"], [3, "val_3"]],
+            "count": 2,
+            "frequencies": [[3, 1], [1, 1]],
+            "filtered": m["filtered"],
+            "printed": m["printed"],
+            "joined": [list(j) for j in m["joined"]],
+            "extra_tables": {
+                "pilot_part": {
+                    "rows": [["val_3", 3], ["val_1", 1]],
+                    "count": 2,
+                    "partition_columns": ["key"],
+                }
+            },
+        }
+        spec = {"tables": ["pilot_part", "pilot_src"]}
+        self.assertTrue(E.job_output_ok(job, cap, spec)[0])
+        job["extra_tables"]["pilot_part"]["rows"][0] = [3, "val_3"]
+        self.assertFalse(E.job_output_ok(job, cap, spec)[0])
+        self.assertFalse(E.job_output_ok(None, cap, spec)[0])
+
+    def test_short_cmd(self):
+        cp = ":".join("/j/a%d.jar" % i for i in range(12))
+        self.assertEqual(E.short_cmd(["java", "-cp", cp, "M"]), "java -cp '<12 jars under /j>' M")
+        self.assertEqual(E.short_cmd(["a:b"]), "a:b")
+
+
 if __name__ == "__main__":
     unittest.main()

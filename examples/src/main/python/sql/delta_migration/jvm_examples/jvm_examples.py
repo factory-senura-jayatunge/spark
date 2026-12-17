@@ -11,7 +11,13 @@ the bytes of kv1.txt alone, and with what the example printed.
 SparkHiveExample.scala writes to the fixed path /tmp/parquet_data. With --private-tmp on (or
 auto, when unprivileged user and mount namespaces work) each example sees its own /tmp, a
 folder in the work directory, so runs never touch the machine's /tmp. With it off, the run
-refuses to start if /tmp/parquet_data already exists.
+refuses to start if /tmp/parquet_data already exists, and moves the /tmp/parquet_data it created
+into the work directory before the Delta versions run.
+
+With --scala-delta-src and --java-delta-src it also builds the Delta versions (with the jars in
+PILOT_DELTA_JARS) and runs each twice as a black box on its own metastore and warehouse. After
+each run jvm_capture.py --delta reads every table from its Delta path. The checks compare those
+captures with the measured Hive captures, the model and the job's own output JSON.
 """
 import argparse
 import datetime
@@ -81,6 +87,18 @@ def pyspark_jars():
     return d, jars
 
 
+def short_cmd(cmd):
+    """The command as a shell line, with long class paths and jar lists reduced to a count."""
+    out = []
+    for arg in cmd:
+        parts = re.split(r"[:,]", arg)
+        if len(parts) > 8 and all(p.endswith((".jar", "*")) for p in parts):
+            dirs = sorted({os.path.dirname(p) for p in parts})
+            arg = "<%d jars under %s>" % (len(parts), " ".join(dirs))
+        out.append(arg)
+    return shlex.join(out)
+
+
 class Runner:
     def __init__(self, a, workdir):
         self.a, self.w, self.runs = a, workdir, []
@@ -88,7 +106,7 @@ class Runner:
 
     def run(self, name, argv, cwd, lock=True, env_extra=None):
         cmd = (["flock", self.a.lock] if (lock and self.a.lock) else []) + argv
-        log("%s: %s (cwd %s)" % (name, shlex.join(cmd), cwd))
+        log("%s: %s (cwd %s)" % (name, short_cmd(cmd), cwd))
         t0 = time.monotonic()
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", **(env_extra or {}))
         p = subprocess.run(
@@ -102,7 +120,7 @@ class Runner:
         log("%s: exit=%d seconds=%s" % (name, p.returncode, secs))
         rec = {
             "name": name,
-            "command": shlex.join(cmd),
+            "command": short_cmd(cmd),
             "cwd": cwd,
             "exit_code": p.returncode,
             "seconds": secs,
@@ -135,7 +153,7 @@ def wrap(mode, tmpdir, argv):
     return ["unshare", "-rm", "sh", "-c", script, "sh", tmpdir, *argv]
 
 
-def build(r, name, src):
+def build(r, name, src, extra_cp=()):
     d = os.path.join(r.w, "build", name)
     classes = os.path.join(d, "classes")
     os.makedirs(classes)
@@ -143,10 +161,11 @@ def build(r, name, src):
     if src.endswith(".scala"):
         sc = [j for j in jars if re.search(r"/scala-(compiler|library|reflect)-[\d.]+\.jar$", j)]
         argv = [java_bin("java"), "-Xmx1g", "-cp", ":".join(sc), "scala.tools.nsc.Main"]
-        argv += ["-release", "17", "-classpath", ":".join(jars), "-d", classes, src]
-    else:
-        argv = [java_bin("javac"), "--release", "17", "-cp", os.path.join(jdir, "*")]
+        argv += ["-release", "17", "-classpath", ":".join(jars + list(extra_cp))]
         argv += ["-d", classes, src]
+    else:
+        cp = ":".join([os.path.join(jdir, "*"), *extra_cp])
+        argv = [java_bin("javac"), "--release", "17", "-cp", cp, "-d", classes, src]
     crec, _ = r.run("%s-compile" % name, argv, d)
     jar = os.path.join(d, name + ".jar")
     jrec = {"exit_code": 1}
@@ -336,7 +355,7 @@ def scala_checks(res, out, m1, m2):
         "src after run 1 equals the model after one load "
         "(rows with value bytes, count, all key counts, filter, join with records 1..100)",
         ok,
-        **d
+        **d,
     )
     ok, d = (False, {}) if "src" not in t1 else shown_src_part(r1["shown"], c1, m1)
     shown = r1["shown"] if isinstance(r1["shown"], list) else []
@@ -359,7 +378,7 @@ def scala_checks(res, out, m1, m2):
         "the 7 tables run 1 printed agree with the captures",
         ok and extra_ok,
         tables_shown=len(shown),
-        **d
+        **d,
     )
 
     hr = t1.get("hive_records") or {}
@@ -457,7 +476,7 @@ def scala_checks(res, out, m1, m2):
         ok and ok2 and files == ["kv1.txt", "kv1_copy_1.txt"],
         files=files,
         shown=d2,
-        **d
+        **d,
     )
     same = {}
     for name in ("hive_records", "hive_bigints", "hive_part_tbl"):
@@ -471,7 +490,7 @@ def scala_checks(res, out, m1, m2):
         "run 2 leaves hive_records, hive_bigints and hive_part_tbl as run 1 "
         "left them (rows and files)",
         all(same.values()),
-        **same
+        **same,
     )
 
 
@@ -500,7 +519,7 @@ def java_checks(res, out, m1, m2):
             "load(s) (rows with value bytes, count, all key counts, filter, join with "
             "records 1..99)" % (n, n),
             ok,
-            **d
+            **d,
         )
         ok, d = (False, {}) if "src" not in t else shown_src_part(r["shown"], c, m)
         shown = r["shown"] if isinstance(r["shown"], list) else []
@@ -511,7 +530,7 @@ def java_checks(res, out, m1, m2):
             "the 4 tables run %d printed agree with the capture" % n,
             ok and len(shown) == 4,
             tables_shown=len(shown),
-            **d
+            **d,
         )
 
 
@@ -564,6 +583,380 @@ def cross_checks(res, scala, java, rows, python_caps):
         )
 
 
+# ---------------------------------------------------------------- Delta versions
+
+DELTA_VARIANTS = {
+    "scala_delta": {
+        "class": PKG + "SparkHiveDeltaExample",
+        "records_max": 100,
+        "output": "spark_hive_delta_output.json",
+        "hive": "scala",
+        "tables": ["pilot_bigints", "pilot_part", "pilot_records", "pilot_src"],
+        "prefix": "SD",
+    },
+    "java_delta": {
+        "class": PKG + "JavaSparkHiveDeltaExample",
+        "records_max": 99,
+        "output": "java_spark_hive_delta_output.json",
+        "hive": "java",
+        "tables": ["pilot_src"],
+        "prefix": "JD",
+    },
+}
+DELTA_SCHEMA = "pilot_schema"
+DELTA_TABLE = "spark_catalog.pilot_schema.pilot_src"
+VOLUME_INPUT = "/Volumes/spark_catalog/pilot_schema/pilot_vol/kv1.txt"
+
+
+def delta_submit_conf(d):
+    url = "jdbc:derby:;databaseName=%s;create=true" % os.path.join(d, "metastore_db")
+    conf = [
+        "spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension",
+        "spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog",
+        "spark.sql.catalogImplementation=hive",
+        "spark.sql.warehouse.dir=" + os.path.join(d, "warehouse"),
+        "spark.hadoop.javax.jdo.option.ConnectionURL=" + url,
+    ]
+    argv = ["--jars", os.environ["PILOT_DELTA_JARS"]]
+    for c in conf:
+        argv += ["--conf", c]
+    return argv + ["--driver-java-options", "-Dderby.system.home=" + d]
+
+
+def run_delta_example(r, name, spec, jar, kv1, tmp_mode, capture):
+    """Run a Delta version as a black box, twice on one metastore, capturing after each run."""
+    d = os.path.join(r.w, name)
+    tmpdir = os.path.join(d, "tmp")
+    vol = os.path.join(d, "Volumes", "spark_catalog", DELTA_SCHEMA, "pilot_vol")
+    os.makedirs(vol)
+    os.makedirs(tmpdir)
+    shutil.copyfile(kv1, os.path.join(vol, "kv1.txt"))
+    env = {"HADOOP_USER_NAME": getpass.getuser()}
+    common = ["--warehouse", os.path.join(d, "warehouse")]
+    common += ["--metastore-db", os.path.join(d, "metastore_db"), "--schema", DELTA_SCHEMA]
+    srec, _ = r.run(
+        "%s-setup" % name,
+        wrap(
+            tmp_mode,
+            tmpdir,
+            [sys.executable, "-B", capture, "--setup", "--out", os.path.join(d, "setup.json")]
+            + common,
+        ),
+        d,
+        env_extra=env,
+    )
+    out = {"tmp_mode": tmp_mode, "dir": d, "setup_exit_code": srec["exit_code"]}
+    for n in (1, 2):
+        outdir = os.path.join(d, "out%d" % n)
+        argv = [r.a.spark_submit, *delta_submit_conf(d), "--class", spec["class"], jar]
+        argv += ["--input", VOLUME_INPUT, "--table", DELTA_TABLE]
+        argv += ["--volumes-root", os.path.join(d, "Volumes"), "--output-dir", outdir]
+        rec, stdout = r.run("%s-run%d" % (name, n), wrap(tmp_mode, tmpdir, argv), d, env_extra=env)
+        try:
+            shown = M.parse_show_tables(stdout)
+        except ValueError as e:
+            shown = {"parse_error": str(e)}
+        cpath = os.path.join(d, "capture_run%d.json" % n)
+        cargv = [sys.executable, "-B", capture, "--delta", "--out", cpath]
+        cargv += ["--records-max", str(spec["records_max"])] + common
+        crec, _ = r.run("%s-capture%d" % (name, n), wrap(tmp_mode, tmpdir, cargv), d, env_extra=env)
+        job = os.path.join(outdir, spec["output"])
+        out[n] = {
+            "exit_code": rec["exit_code"],
+            "errors": rec["errors"],
+            "seconds": rec["seconds"],
+            "shown": shown,
+            "capture_exit_code": crec["exit_code"],
+            "capture": load(cpath) if crec["exit_code"] == 0 else None,
+            "job_output": load(job) if os.path.isfile(job) else None,
+            "tmp_entries": sorted(os.listdir(tmpdir)) if tmp_mode == "on" else None,
+            "real_tmp_parquet_data": os.path.exists("/tmp/parquet_data"),
+        }
+    return out
+
+
+def history_ok(t, one_load):
+    """Every version holds no rows or exactly one load, and the newest holds one load."""
+    hist = t.get("history") or []
+    sizes = [h["rows_at_version"] for h in hist]
+    ok = bool(hist) and all(s in (0, one_load) for s in sizes) and sizes[-1] == one_load
+    return ok, [[h["version"], h["operation"], h["rows_at_version"]] for h in hist]
+
+
+def same_rows(a, b):
+    x, y = M.multiset_diff(a, b)
+    return not x and not y, {"only_delta": x, "only_hive": y}
+
+
+def job_output_ok(job, cap, spec):
+    """The job's own JSON report agrees with the independent capture."""
+    if not job:
+        return False, {"error": "no job output"}
+    t = cap["tables"].get("pilot_src") or {}
+    q = t.get("queries") or {}
+    m = {
+        "rows": same_rows(job.get("rows", []), [r[:2] for r in t.get("rows", [])])[0],
+        "count": job.get("count") == t.get("count"),
+        "frequencies": sorted(job.get("frequencies", [])) == q.get("frequencies"),
+        "filtered": job.get("filtered") == q.get("filtered"),
+        "printed": job.get("printed")
+        == ["Key: %d, Value: %s" % (k, v) for k, v in q.get("filtered", [])],
+        "joined": same_rows(job.get("joined", []), q.get("joined", []))[0],
+    }
+    extra = job.get("extra_tables") or {}
+    for name in spec["tables"]:
+        if name == "pilot_src":
+            continue
+        e, c = extra.get(name) or {}, cap["tables"].get(name) or {}
+        ok = same_rows(e.get("rows", []), without_hex(c))[0] and e.get("count") == c.get("count")
+        if "location" in e:
+            ok = ok and e["location"] == c.get("location")
+        if "partition_columns" in e or "partition_columns" in c:
+            ok = ok and e.get("partition_columns") == c.get("partition_columns")
+        m[name] = ok
+    return all(m.values()), m
+
+
+def without_hex(t):
+    """Captured rows without the hex columns jvm_capture.py adds after each string column."""
+    cols = []
+    for field in re.findall(r"(?:<|,)([^:<>,]+):([^,<>]+)", t.get("schema") or ""):
+        cols.append(field[0])
+        if field[1] == "string":
+            cols.append(field[0] + "__hex")
+    return [[x for x, c in zip(r, cols) if not c.endswith("__hex")] for r in t.get("rows", [])]
+
+
+def delta_checks(res, name, spec, out, hive_out, m1, rows):
+    p, v = spec["prefix"], name
+    hive1 = ((hive_out or {}).get(1, {}).get("capture") or {}).get("tables") or {}
+    hsrc = hive1.get("src") or {}
+    one = m1["count"]
+    caps = {n: (out[n]["capture"] or {"tables": {}}) for n in (1, 2)}
+    tabs = {n: caps[n]["tables"] for n in (1, 2)}
+    check(
+        res,
+        p + "1",
+        v,
+        "setup and both runs succeed, and after each run the schema holds exactly %s, all Delta"
+        % ", ".join(spec["tables"]),
+        out["setup_exit_code"] == 0
+        and all(out[n]["exit_code"] == 0 for n in (1, 2))
+        and all(sorted(tabs[n]) == spec["tables"] for n in (1, 2))
+        and all(t.get("format") == "delta" for n in (1, 2) for t in tabs[n].values()),
+        exit_codes=[out[n]["exit_code"] for n in (1, 2)],
+        errors=[out[n]["errors"] for n in (1, 2)],
+        tables=[sorted(tabs[n]) for n in (1, 2)],
+    )
+    for n in (1, 2):
+        t = tabs[n].get("pilot_src")
+        ok, d = src_matches(t, m1)
+        if t and hsrc:
+            hr = same_rows(t["rows"], hsrc["rows"])
+            hj = same_rows(t["queries"]["joined"], hsrc["queries"]["joined"])
+            hf = t["queries"]["frequencies"] == hsrc["queries"]["frequencies"]
+            ok = ok and hr[0] and hj[0] and hf
+            d.update({"vs_hive_rows": hr[1], "vs_hive_join": hj[1], "vs_hive_frequencies": hf})
+        else:
+            ok = False
+        check(
+            res,
+            p + str(n + 1),
+            v,
+            "pilot_src after run %d equals measured Hive after one load and the model (rows "
+            "with value bytes, count, all key counts, filter, join with records 1..%d)"
+            % (n, spec["records_max"]),
+            ok,
+            **d,
+        )
+    hist = {}
+    hok = True
+    for name_t in spec["tables"]:
+        t1, t2 = tabs[1].get(name_t) or {}, tabs[2].get(name_t) or {}
+        want = 10 if name_t == "pilot_bigints" else one
+        ok1, h1 = history_ok(t1, want)
+        ok2, h2 = history_ok(t2, want)
+        grew = len(h2) > len(h1)
+        hok = hok and ok1 and ok2 and grew
+        hist[name_t] = {"run1": h1, "run2": h2}
+    check(
+        res,
+        p + "4",
+        v,
+        "Delta history: every version of every table holds no rows or exactly one load, run 2 "
+        "wrote new versions and the newest still holds one load (no pile-up on rerun)",
+        hok,
+        **hist,
+    )
+    jok = {}
+    for n in (1, 2):
+        jok[n] = job_output_ok(out[n]["job_output"], caps[n], spec)
+    check(
+        res,
+        p + "5",
+        v,
+        "the job's own output JSON agrees with the independent capture after both runs",
+        all(x[0] for x in jok.values()),
+        run1=jok[1][1],
+        run2=jok[2][1],
+    )
+    sok, sd = True, {}
+    n_shown = 7 if name == "scala_delta" else 4
+    for n in (1, 2):
+        shown = out[n]["shown"]
+        t = tabs[n]
+        ok, d = (
+            (False, {})
+            if not t.get("pilot_src")
+            else shown_src_part(shown, {"tables": {"src": t["pilot_src"]}}, m1)
+        )
+        ok = ok and isinstance(shown, list) and len(shown) == n_shown
+        if ok and n_shown == 7:
+            rec, big, part = (
+                t.get(x) or {} for x in ("pilot_records", "pilot_bigints", "pilot_part")
+            )
+            e4, d["pilot_records"] = shown_subset(
+                shown[4], ["key", "value"], without_hex(rec), rec.get("count", 0)
+            )
+            e5, d["pilot_bigints"] = shown_subset(
+                shown[5], ["id"], big.get("rows", []), big.get("count", 0)
+            )
+            e6, d["pilot_part"] = shown_subset(
+                shown[6], ["value", "key"], without_hex(part), part.get("count", 0)
+            )
+            ok = e4 and e5 and e6
+        sok = sok and ok
+        sd["run%d" % n] = dict(d, tables_shown=len(shown) if isinstance(shown, list) else shown)
+    check(
+        res,
+        p + "6",
+        v,
+        "each run prints %d tables, the same ones as the original (src, COUNT(*), filter, join%s), "
+        "and they agree with the capture"
+        % (n_shown, ", records, bigints, partitioned table" if n_shown == 7 else ""),
+        sok,
+        **sd,
+    )
+    if name != "scala_delta":
+        return
+    hr = hive1.get("hive_records") or {}
+    bi = hive1.get("hive_bigints") or {}
+    pt = hive1.get("hive_part_tbl") or {}
+    ok7, d7, ok8, d8, ok9, d9 = True, {}, True, {}, True, {}
+    for n in (1, 2):
+        t = tabs[n]
+        rec = t.get("pilot_records") or {}
+        same, d = same_rows(rec.get("rows", []), hr.get("rows", []))
+        ok7 = ok7 and same and rec.get("schema") == SRC_SCHEMA and bool(hr)
+        d7["run%d" % n] = dict(d, count=rec.get("count"), schema=rec.get("schema"))
+        big = t.get("pilot_bigints") or {}
+        loc = big.get("location") or ""
+        inside = loc.startswith("file:" + out["dir"] + os.sep)
+        no_tmp = (
+            "parquet_data" not in (out[n]["tmp_entries"] or [])
+            if out["tmp_mode"] == "on"
+            else not out[n]["real_tmp_parquet_data"]
+        )
+        ids = sorted(x[0] for x in big.get("rows", []))
+        ok8 = ok8 and ids == sorted(x[0] for x in bi.get("rows", [])) == list(range(10))
+        ok8 = ok8 and big.get("schema") == bi.get("schema") and inside and no_tmp
+        d8["run%d" % n] = {
+            "ids": ids,
+            "location": loc,
+            "inside_run_dir": inside,
+            "no_tmp_parquet_data": no_tmp,
+            "type": big.get("type"),
+        }
+        part = t.get("pilot_part") or {}
+        same, d = same_rows(part.get("rows", []), pt.get("rows", []))
+        ok9 = (
+            ok9
+            and same
+            and bool(pt)
+            and part.get("schema") == pt.get("schema")
+            and part.get("partition_columns") == pt.get("partition_columns")
+            and part.get("partitions") == pt.get("partitions")
+        )
+        d9["run%d" % n] = dict(
+            d,
+            schema=part.get("schema"),
+            partition_columns=part.get("partition_columns"),
+            partitions=len(part.get("partitions") or []),
+            hive_partitions=len(pt.get("partitions") or []),
+        )
+    check(
+        res,
+        "SD7",
+        v,
+        "pilot_records equals measured Hive hive_records after both runs (500 rows, value bytes)",
+        ok7,
+        **d7,
+    )
+    check(
+        res,
+        "SD8",
+        v,
+        "pilot_bigints holds ids 0..9 like hive_bigints after both runs, its data lies inside "
+        "the run directory and nothing is written to /tmp/parquet_data",
+        ok8,
+        **d8,
+    )
+    check(
+        res,
+        "SD9",
+        v,
+        "pilot_part equals measured Hive hive_part_tbl after both runs (rows with value bytes, "
+        "value first, partitioned by key, the same 309 partitions)",
+        ok9,
+        **d9,
+    )
+
+
+def delta_info(res, name, spec, out, hive_out):
+    v = name
+    h2 = ((hive_out or {}).get(2, {}).get("capture") or {}).get("tables", {}).get("src") or {}
+    d2 = ((out[2]["capture"] or {}).get("tables") or {}).get("pilot_src") or {}
+    info(
+        res,
+        spec["prefix"] + "i",
+        v,
+        "after both runs Delta holds one load and Hive two (differs by design: Hive appends on "
+        "rerun, the Delta version replaces)",
+        delta_rows=d2.get("count"),
+        hive_rows=h2.get("count"),
+        hive_run2_exit_code=(hive_out or {}).get(2, {}).get("exit_code"),
+        delta_run2_exit_code=out[2]["exit_code"],
+    )
+
+
+def delta_cross_check(res, delta_outs, rows):
+    """Both Delta versions end with the same pilot_src, and their joins differ only by key 100."""
+
+    def src(name):
+        cap = delta_outs[name][2]["capture"] or {}
+        return (cap.get("tables") or {}).get("pilot_src")
+
+    s, j = src("scala_delta"), src("java_delta")
+    if not s or not j:
+        check(res, "XD", "both", "Scala and Java Delta pilot_src after run 2", False)
+        return
+    a, b = M.multiset_diff(s["rows"], j["rows"])
+    jd_a, jd_b = M.multiset_diff(s["queries"]["joined"], j["queries"]["joined"])
+    k100 = [v.decode() for k, v in rows if k == 100]
+    want = [((100, "val_100", 100, k100[0]), len(k100))] if k100 else []
+    check(
+        res,
+        "XD",
+        "both",
+        "after run 2 the Scala and Java Delta pilot_src are equal, and their joins differ only "
+        "by the key 100 rows (both keep the original records ranges)",
+        not a and not b and not jd_b and sorted(jd_a) == sorted(want),
+        join_rows=[len(s["queries"]["joined"]), len(j["queries"]["joined"])],
+        only_scala_join=jd_a,
+        only_java_join=jd_b,
+    )
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--workdir", required=True)
@@ -574,6 +967,8 @@ def main():
     ap.add_argument("--lock", default=os.environ.get("PILOT_SPARK_LOCK"))
     ap.add_argument("--private-tmp", choices=["auto", "on", "off"], default="auto")
     ap.add_argument("--python-captures", help="kv1 hive_capture_run{1,2}.json from hive.py")
+    ap.add_argument("--scala-delta-src", help="SparkHiveDeltaExample.scala (run as a black box)")
+    ap.add_argument("--java-delta-src", help="JavaSparkHiveDeltaExample.java (black box)")
     ap.add_argument("--timeout", type=int, default=900)
     a = ap.parse_args()
     w = os.path.abspath(a.workdir)
@@ -643,6 +1038,36 @@ def main():
         java_checks(results, outs["java"], M.expected_src(rows, 1, rm), M.expected_src(rows, 2, rm))
     if "scala" in outs and "java" in outs:
         cross_checks(results, outs["scala"], outs["java"], rows, a.python_captures)
+    delta_outs = {}
+    for name, src in (("scala_delta", a.scala_delta_src), ("java_delta", a.java_delta_src)):
+        if not src:
+            continue
+        spec = DELTA_VARIANTS[name]
+        if "PILOT_DELTA_JARS" not in os.environ:
+            raise SystemExit("--%s-src needs PILOT_DELTA_JARS" % name.replace("_", "-"))
+        builds[name] = b = build(
+            r, name, os.path.abspath(src), os.environ["PILOT_DELTA_JARS"].split(",")
+        )
+        check(
+            results,
+            "B" + spec["prefix"],
+            name,
+            "%s source compiles against the PySpark and Delta jars and packages as a jar" % name,
+            b["jar"] is not None,
+            compile_exit_code=b["compile_exit_code"],
+            seconds=b["compile_seconds"],
+            source_sha256=b["source_sha256"],
+            classes=b["classes"],
+        )
+        if not b["jar"]:
+            continue
+        delta_outs[name] = o = run_delta_example(r, name, spec, b["jar"], kv1, mode, capture)
+        rm = spec["records_max"]
+        m1 = M.expected_src(rows, 1, rm)
+        delta_checks(results, name, spec, o, outs.get(spec["hive"]), m1, rows)
+        delta_info(results, name, spec, o, outs.get(spec["hive"]))
+    if len(delta_outs) == 2:
+        delta_cross_check(results, delta_outs, rows)
     check(results, "C0b", "-", "pinned kv1.txt sha256 after", sha256(kv1) == KV1_SHA256)
 
     failed = [c["id"] for c in results if c["result"] == "FAIL"]
@@ -662,6 +1087,12 @@ def main():
     }
     for name, o in outs.items():
         out[name] = {str(n): {k: v for k, v in o[n].items() if k != "capture"} for n in (1, 2)}
+    for name, o in delta_outs.items():
+        out[name] = {k: v for k, v in o.items() if k not in (1, 2)}
+        for n in (1, 2):
+            out[name][str(n)] = {
+                k: v for k, v in o[n].items() if k not in ("capture", "job_output", "shown")
+            }
     with open(os.path.join(w, "results.json"), "w") as f:
         json.dump(out, f, indent=1)
     with open(os.path.join(w, "jvm_examples.log"), "w") as f:
