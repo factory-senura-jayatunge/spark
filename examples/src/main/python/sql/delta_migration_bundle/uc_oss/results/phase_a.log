@@ -1,0 +1,22 @@
+hive_delta.py sha256 1e04d2a4118043ab2180d344eaaff004d7adf35505f27f3cbe3936ccffa4b072
+kv1.txt sha256 96e5b36ea409132ce366fc459df1644480c57c8979845ea773f39db172499fc4
+Unity Catalog v0.8.0 at 9b024ca1ec65aaedbc49d3d6df4db7e57d1c00d7
+network namespace interfaces: lo 
+server up after 6s, authorization=disable (GET /catalogs without a token: HTTP 200)
+State  Recv-Q Send-Q Local Address:Port Peer Address:PortProcess
+LISTEN 0      4096               *:8080            *:*          
+HTTP 200 {"browse_only":null,"name":"uc_test_catalog","comment":null,"properties":{},"owner":null,"created_at":1797473674730,"created_by":null,"updated_at":1797473674730,"updated_by":null,"id":"862291a0-842f-4a68-a6de-ffedeab4710f","storage_root":"file:///home/factory-user/pilot/work/uc/runs/phase_a/data/managed","storage_location":"file:///home/factory-user/pilot/work/uc/runs/phase_a/data/managed/__unitystorage/catalogs/862291a0-842f-4a68-a6de-ffedeab4710f"}
+HTTP 200 {"browse_only":null,"name":"uc_test_pilot","catalog_name":"uc_test_catalog","comment":null,"properties":{},"full_name":"uc_test_catalog.uc_test_pilot","owner":null,"created_at":1797473674808,"created_by":null,"updated_at":1797473674808,"updated_by":null,"schema_id":"88598c08-dd1c-48f2-8708-12ad1bdd4cfe","storage_root":null,"storage_location":null}
+HTTP 200 {"browse_only":null,"catalog_name":"uc_test_catalog","schema_name":"uc_test_pilot","name":"uc_test_volume","comment":null,"owner":null,"created_at":1797473674863,"created_by":null,"updated_at":1797473674863,"updated_by":null,"volume_id":"8f705c1c-2f8f-4bc6-8db0-c6fbe027becf","volume_type":"MANAGED","storage_location":"file:///home/factory-user/pilot/work/uc/runs/phase_a/data/managed/__unitystorage/catalogs/862291a0-842f-4a68-a6de-ffedeab4710f/volumes/8f705c1c-2f8f-4bc6-8db0-c6fbe027becf","full_name":"uc_test_catalog.uc_test_pilot.uc_test_volume"}
+total 4
+lrwxrwxrwx 1 root root 164 Dec 17 02:14 uc_test_volume -> /home/factory-user/pilot/work/uc/runs/phase_a/data/managed/__unitystorage/catalogs/862291a0-842f-4a68-a6de-ffedeab4710f/volumes/8f705c1c-2f8f-4bc6-8db0-c6fbe027becf
+--- run 1
+exit code 0
+{"table": "uc_test_catalog.uc_test_pilot.pilot_src", "count": 500, "kv1_rows": 500, "history": [{"version": 0, "operation": "CREATE TABLE", "mode": null}, {"version": 1, "operation": "WRITE", "mode": "Overwrite"}], "checks": {"count_500": true, "rows_match_kv1": true, "create_once_at_v0": true, "every_write_is_overwrite": true, "overwrite_count": true}, "ok": true}
+--- run 2
+exit code 0
+{"table": "uc_test_catalog.uc_test_pilot.pilot_src", "count": 500, "kv1_rows": 500, "history": [{"version": 0, "operation": "CREATE TABLE", "mode": null}, {"version": 1, "operation": "WRITE", "mode": "Overwrite"}, {"version": 2, "operation": "WRITE", "mode": "Overwrite"}], "checks": {"count_500": true, "rows_match_kv1": true, "create_once_at_v0": true, "every_write_is_overwrite": true, "overwrite_count": true}, "ok": true}
+--- the table in Unity Catalog
+HTTP 200 {"browse_only":null,"name":"pilot_src","catalog_name":"uc_test_catalog","schema_name":"uc_test_pilot","table_type":"MANAGED","data_source_format":"DELTA","columns":[{"name":"key","type_text":"int","type_json":"{\"name\":\"key\",\"type\":\"integer\",\"nullable\":true,\"metadata\":{\"delta.columnMapping.id\":1,\"delta.columnMapping.physicalName\":\"col-5126c81d-ad41-4ca0-8c7a-dffd0e4cc132\"}}","type_name":"INT","type_precision":null,"type_scale":null,"type_interval_type":null,"position":0,"comment":null,"nullable":true,"partition_index":null},{"name":"value","type_text":"string","type_json":"{\"
+phase A result: PASS
+server stopped

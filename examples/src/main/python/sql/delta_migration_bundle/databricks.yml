@@ -1,0 +1,104 @@
+#
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+# Databricks Asset Bundle for the Delta Lake version of the Spark Hive example.
+#
+# DRAFT FOR REVIEW. NOT DEPLOYED. Every value in angle brackets is a placeholder
+# that the bank must supply. Databricks parity unverified.
+# See README.md for the variables, the input assumptions and the proposed
+# Unity Catalog grants (proposed SQL only, not executed).
+
+bundle:
+  name: hive_delta_pilot
+
+variables:
+  catalog:
+    description: "Non-production catalog that holds the pilot schema. Simple identifier, never hive_metastore, system or samples."
+  pilot_schema:
+    description: "New, isolated schema used only by this pilot. Simple identifier."
+  volume:
+    description: "Managed volume in the pilot schema that holds only kv1.txt. Simple identifier."
+  pilot_sp_application_id:
+    description: "Application ID of the pilot-only service principal the job runs as."
+  runtime:
+    description: "Databricks Runtime version for the job cluster. Must support standard access mode."
+  node_type:
+    description: "Azure VM type for the job cluster."
+
+run_as:
+  service_principal_name: "${var.pilot_sp_application_id}"
+
+# The job runs ../hive_delta.py, which sits outside the bundle folder.
+sync:
+  paths:
+    - ..
+
+resources:
+  jobs:
+    hive_delta_pilot:
+      name: "pilot-hive-to-delta-${var.pilot_schema}"
+      description: "DRAFT, NOT DEPLOYED. Reads kv1.txt from a pilot-only Unity Catalog volume and overwrites the pilot-only Delta table pilot_src. Filter and join results stay in the Spark session. Databricks parity unverified."
+      tags:
+        pilot: "bank-hive-delta"
+        status: "draft-not-deployed"
+      max_concurrent_runs: 1
+      timeout_seconds: 3600
+      job_clusters:
+        - job_cluster_key: "pilot_cluster"
+          new_cluster:
+            spark_version: "${var.runtime}"
+            node_type_id: "${var.node_type}"
+            num_workers: 1
+            data_security_mode: "USER_ISOLATION"
+            custom_tags:
+              pilot: "bank-hive-delta"
+      tasks:
+        - task_key: "hive_delta_pilot"
+          description: "Load kv1.txt into pilot_src with overwrite, then run the count, key < 10 filter and records join in session."
+          job_cluster_key: "pilot_cluster"
+          spark_python_task:
+            python_file: "../hive_delta.py"
+            parameters:
+              - "--input"
+              - "/Volumes/${var.catalog}/${var.pilot_schema}/${var.volume}/kv1.txt"
+              - "--table"
+              - "${var.catalog}.${var.pilot_schema}.pilot_src"
+          max_retries: 0
+          timeout_seconds: 3600
+
+targets:
+  dev:
+    default: true
+    workspace:
+      root_path: "/Workspace/<dev_pilot_folder>/.bundle/${bundle.name}/${bundle.target}"
+    variables:
+      catalog: "<dev_catalog>"
+      pilot_schema: "<dev_pilot_schema>"
+      volume: "<dev_volume>"
+      pilot_sp_application_id: "<dev_pilot_sp_application_id>"
+      runtime: "<runtime>"
+      node_type: "<node_type>"
+  prod:
+    workspace:
+      root_path: "/Workspace/<prod_pilot_folder>/.bundle/${bundle.name}/${bundle.target}"
+    variables:
+      catalog: "<prod_catalog>"
+      pilot_schema: "<prod_pilot_schema>"
+      volume: "<prod_volume>"
+      pilot_sp_application_id: "<prod_pilot_sp_application_id>"
+      runtime: "<runtime>"
+      node_type: "<node_type>"
