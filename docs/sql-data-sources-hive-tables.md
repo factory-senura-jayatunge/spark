@@ -72,8 +72,9 @@ The examples above load `kv1.txt` with `LOAD DATA LOCAL INPATH ... INTO TABLE sr
 Running an example a second time leaves two copies of every row in `src`. The Delta Lake versions
 below read the same file and overwrite the data of their tables on each run, so the table loaded
 from `kv1.txt` holds the file's rows once, repeated rows in the file included. They refuse the
-whole file, and write nothing, if a line would be stored differently from how Hive's text format
-reads it, for example a key with surrounding spaces or bytes that are not valid UTF-8.
+whole file, and write nothing, if any line cannot be stored exactly as Hive's text format reads
+it. This is stricter than Hive, so some files that Hive loads are refused too, for example one with
+a key written as `+4` or `5.7`.
 
 Delta Lake is not part of the Spark distribution. To run these examples, add the Delta Lake
 package built for your Spark version, and set `spark.sql.extensions` to
