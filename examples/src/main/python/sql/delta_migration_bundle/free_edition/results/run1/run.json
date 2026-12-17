@@ -1,0 +1,53 @@
+{
+ "run_id": "<run_1_id>",
+ "job_id": "<job_id>",
+ "run_name": "pilot-hive-to-delta-hive_delta_pilot",
+ "state": {
+  "life_cycle_state": "TERMINATED",
+  "result_state": "SUCCESS",
+  "state_message": "",
+  "user_cancelled_or_timedout": false
+ },
+ "status": {
+  "state": "TERMINATED",
+  "termination_details": {
+   "code": "SUCCESS",
+   "message": "",
+   "type": "SUCCESS"
+  }
+ },
+ "start_time": 1797528883263,
+ "end_time": 1797528918776,
+ "setup_duration": 3000,
+ "execution_duration": 31000,
+ "cleanup_duration": 0,
+ "run_duration": 35513,
+ "run_type": "JOB_RUN",
+ "trigger": "ONE_TIME",
+ "tasks": [
+  {
+   "task_key": "hive_delta_pilot",
+   "run_id": "<run_1_task_run_id>",
+   "state": {
+    "life_cycle_state": "TERMINATED",
+    "result_state": "SUCCESS",
+    "state_message": "",
+    "user_cancelled_or_timedout": false
+   },
+   "status": {
+    "state": "TERMINATED",
+    "termination_details": {
+     "code": "SUCCESS",
+     "message": "",
+     "type": "SUCCESS"
+    }
+   },
+   "environment_key": "serverless_no_packages",
+   "start_time": 1797528883292,
+   "end_time": 1797528918285,
+   "execution_duration": 31000,
+   "setup_duration": 3000,
+   "attempt_number": 0
+  }
+ ]
+}

@@ -1,0 +1,61 @@
+{
+ "run_id": "<perm_run_1_id>",
+ "job_id": "<job_id>",
+ "run_name": "pilot-hive-to-delta-hive_delta_pilot",
+ "state": {
+  "life_cycle_state": "TERMINATED",
+  "result_state": "SUCCESS",
+  "state_message": "",
+  "user_cancelled_or_timedout": false
+ },
+ "status": {
+  "state": "TERMINATED",
+  "termination_details": {
+   "code": "SUCCESS",
+   "message": "",
+   "type": "SUCCESS"
+  }
+ },
+ "start_time": 1797526831687,
+ "end_time": 1797526850343,
+ "setup_duration": 2000,
+ "execution_duration": 16000,
+ "cleanup_duration": 0,
+ "run_duration": 18656,
+ "run_type": "JOB_RUN",
+ "trigger": "ONE_TIME",
+ "overriding_parameters": {
+  "python_params": [
+   "--input",
+   "/Volumes/workspace/hive_delta_perm/perm_input/kv1.txt",
+   "--table",
+   "workspace.hive_delta_perm.pilot_src"
+  ]
+ },
+ "tasks": [
+  {
+   "task_key": "hive_delta_pilot",
+   "run_id": "<perm_run_1_task_run_id>",
+   "state": {
+    "life_cycle_state": "TERMINATED",
+    "result_state": "SUCCESS",
+    "state_message": "",
+    "user_cancelled_or_timedout": false
+   },
+   "status": {
+    "state": "TERMINATED",
+    "termination_details": {
+     "code": "SUCCESS",
+     "message": "",
+     "type": "SUCCESS"
+    }
+   },
+   "environment_key": "serverless_no_packages",
+   "start_time": 1797526831716,
+   "end_time": 1797526849894,
+   "execution_duration": 16000,
+   "setup_duration": 2000,
+   "attempt_number": 0
+  }
+ ]
+}

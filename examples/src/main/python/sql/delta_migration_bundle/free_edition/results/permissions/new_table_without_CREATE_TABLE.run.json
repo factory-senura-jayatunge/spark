@@ -1,0 +1,61 @@
+{
+ "run_id": "<perm_run_4_id>",
+ "job_id": "<job_id>",
+ "run_name": "pilot-hive-to-delta-hive_delta_pilot",
+ "state": {
+  "life_cycle_state": "INTERNAL_ERROR",
+  "result_state": "FAILED",
+  "state_message": "Task hive_delta_pilot failed with message: Workload failed, see run output for details.",
+  "user_cancelled_or_timedout": false
+ },
+ "status": {
+  "state": "TERMINATED",
+  "termination_details": {
+   "code": "RUN_EXECUTION_ERROR",
+   "message": "Task hive_delta_pilot failed with message: Workload failed, see run output for details.",
+   "type": "CLIENT_ERROR"
+  }
+ },
+ "start_time": 1797526915811,
+ "end_time": 1797526932567,
+ "setup_duration": 3000,
+ "execution_duration": 13000,
+ "cleanup_duration": 0,
+ "run_duration": 16756,
+ "run_type": "JOB_RUN",
+ "trigger": "ONE_TIME",
+ "overriding_parameters": {
+  "python_params": [
+   "--input",
+   "/Volumes/workspace/hive_delta_perm/perm_input/kv1.txt",
+   "--table",
+   "workspace.hive_delta_perm.pilot_src"
+  ]
+ },
+ "tasks": [
+  {
+   "task_key": "hive_delta_pilot",
+   "run_id": "<perm_run_4_task_run_id>",
+   "state": {
+    "life_cycle_state": "TERMINATED",
+    "result_state": "FAILED",
+    "state_message": "Workload failed, see run output for details",
+    "user_cancelled_or_timedout": false
+   },
+   "status": {
+    "state": "TERMINATED",
+    "termination_details": {
+     "code": "RUN_EXECUTION_ERROR",
+     "message": "Workload failed, see run output for details",
+     "type": "CLIENT_ERROR"
+    }
+   },
+   "environment_key": "serverless_no_packages",
+   "start_time": 1797526915844,
+   "end_time": 1797526932052,
+   "execution_duration": 13000,
+   "setup_duration": 3000,
+   "attempt_number": 0
+  }
+ ]
+}
