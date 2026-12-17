@@ -66,6 +66,29 @@ adds support for finding tables in the MetaStore and writing queries using HiveQ
 </div>
 </div>
 
+### Delta Lake versions of the examples
+
+The examples above load `kv1.txt` with `LOAD DATA LOCAL INPATH ... INTO TABLE src`, which appends.
+Running an example a second time leaves two copies of every row in `src`. The Delta Lake versions
+below read the same file and overwrite the table's data on each run, so the table holds the file's
+rows once, repeated rows in the file included. They refuse the whole file, and write nothing, if a
+line would be stored differently from how Hive's text format reads it, for example a key with
+surrounding spaces or bytes that are not valid UTF-8.
+
+Delta Lake is not part of the Spark distribution. To run these examples, add the Delta Lake
+package built for your Spark version, and set `spark.sql.extensions` to
+`io.delta.sql.DeltaSparkSessionExtension` and `spark.sql.catalog.spark_catalog` to
+`org.apache.spark.sql.delta.catalog.DeltaCatalog`. See the
+[Delta Lake quick start](https://docs.delta.io/quick-start/).
+
+<div class="codetabs">
+
+<div data-lang="python"  markdown="1">
+{% include_example spark_hive_delta python/sql/hive_delta.py %}
+</div>
+
+</div>
+
 ### Specifying storage format for Hive tables
 
 When you create a Hive table, you need to define how this table should read/write data from/to file system,

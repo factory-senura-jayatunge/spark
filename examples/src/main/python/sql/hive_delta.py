@@ -150,6 +150,7 @@ def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
     src = args.src
 
+    # $example on:spark_hive_delta$
     spark = SparkSession.builder.appName("Python Spark SQL Hive to Delta pilot").getOrCreate()
 
     snapshot, expected_rows = load_snapshot(spark, args.input)
@@ -187,6 +188,7 @@ def main(argv=None):
         f"FROM records r JOIN {src} s ON r.key = s.key"
     )
     joinDF.show()
+    # $example off:spark_hive_delta$
 
     if args.output_dir:
         rows = spark.sql(f"SELECT key, value FROM {src}").collect()
