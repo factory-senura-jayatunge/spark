@@ -1,0 +1,160 @@
+name: delta-migration-reconcile
+
+# Reruns the Hive to Delta engine reconciliation on open-source Spark and Delta:
+# the original hive.py twice (measured append), the Delta job twice on one table,
+# the Python models, the edge-case fixtures and the balance test.
+# Databricks parity is not covered by this check.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: delta-migration-reconcile-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  reconcile:
+    name: delta-migration-reconcile
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RECONCILE_DIR: examples/src/main/python/sql/delta_migration/reconcile
+      BALANCE_DIR: examples/src/main/python/sql/delta_migration/balance
+      HIVE_DELTA: examples/src/main/python/sql/hive_delta.py
+      HIVE_PY: examples/src/main/python/sql/hive.py
+      KV1: examples/src/main/resources/kv1.txt
+      SPARK_LOCAL_IP: 127.0.0.1
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out the files this check needs
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/workflows
+            examples/src/main/python/sql
+            examples/src/main/resources
+          sparse-checkout-cone-mode: true
+
+      - name: Use the harness from this checkout, or fetch it from migration/delta-reconcile
+        run: |
+          # The harness (delta_migration/reconcile and delta_migration/balance) is added by the
+          # reconcile pull request, which is stacked on the conversion pull request. When this
+          # checkout does not have it, as on the conversion pull request, only that folder is
+          # taken from the migration/delta-reconcile branch. hive.py, kv1.txt and hive_delta.py
+          # always come from this checkout.
+          H=examples/src/main/python/sql/delta_migration
+          if [ -f "$RECONCILE_DIR/engine_reconcile.py" ] && [ -f "$BALANCE_DIR/test_spark_balance.py" ]
+          then
+            echo "HARNESS_SOURCE=this checkout" >> "$GITHUB_ENV"
+          else
+            git fetch --depth=1 --no-tags origin migration/delta-reconcile
+            git checkout FETCH_HEAD -- "$H"
+            echo "HARNESS_SOURCE=migration/delta-reconcile at $(git rev-parse FETCH_HEAD)" >> "$GITHUB_ENV"
+          fi
+          git status --short
+          sha256sum "$HIVE_PY" "$KV1" "$HIVE_DELTA"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned PySpark and Delta
+        run: |
+          python -m pip install --disable-pip-version-check pyspark==4.3.0 delta-spark==4.5.0
+          python -c "import pyspark, importlib.metadata as m; print('pyspark', pyspark.__version__, 'delta-spark', m.version('delta-spark'))"
+          java -version
+          which spark-submit
+
+      - name: Configure local Spark (local[2], 1500m driver)
+        run: |
+          mkdir -p "$RUNNER_TEMP/spark-conf"
+          cat > "$RUNNER_TEMP/spark-conf/spark-defaults.conf" <<CONF
+          spark.master                 local[2]
+          spark.driver.memory          1500m
+          spark.jars.ivy               $RUNNER_TEMP/ivy
+          spark.ui.enabled             false
+          spark.ui.showConsoleProgress false
+          spark.sql.shuffle.partitions 4
+          CONF
+          echo "SPARK_CONF_DIR=$RUNNER_TEMP/spark-conf" >> "$GITHUB_ENV"
+
+      - name: Cache the Ivy jars for the pinned Delta version
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ivy
+          key: delta-ivy-pyspark-4.3.0-delta-spark-4.5.0-v1
+
+      - name: Resolve the Delta jars that match delta-spark
+        run: |
+          # Maven Central downloads fail now and then, so resolution is retried a few times.
+          for attempt in 1 2 3 4; do
+            if python - <<'PY'
+          from pyspark.sql import SparkSession
+          from delta import configure_spark_with_delta_pip
+          spark = configure_spark_with_delta_pip(SparkSession.builder.appName("resolve")).getOrCreate()
+          spark.stop()
+          PY
+            then
+              break
+            fi
+            if [ "$attempt" = 4 ]; then
+              echo "Delta jar resolution failed after $attempt attempts"
+              exit 1
+            fi
+            echo "Delta jar resolution attempt $attempt failed, retrying in $((attempt * 20)) seconds"
+            sleep $((attempt * 20))
+          done
+          ls -l "$RUNNER_TEMP/ivy/jars"
+          echo "PILOT_DELTA_JARS=$(ls "$RUNNER_TEMP"/ivy/jars/*.jar | paste -sd, -)" >> "$GITHUB_ENV"
+
+      - name: Run the engine reconciliation
+        run: |
+          python -B "$RECONCILE_DIR/engine_reconcile.py" \
+            --workdir "$RUNNER_TEMP/engine-reconcile" \
+            --hive-py "$HIVE_PY" --kv1 "$KV1" \
+            --hive-delta "$HIVE_DELTA"
+
+      - name: Summarize the checks
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, os
+          p = os.path.join(os.environ["RUNNER_TEMP"], "engine-reconcile", "results.json")
+          if not os.path.isfile(p):
+              raise SystemExit("no results.json")
+          r = json.load(open(p))
+          for c in r["checks"]:
+              print("%-4s %-10s %-5s %s" % (c["id"], c["fixture"], c["result"], c["check"]))
+          print("overall:", r["overall"], "failed:", r["failed"])
+          print("harness:", os.environ.get("HARNESS_SOURCE"))
+          print("databricks parity:", r["databricks_parity"])
+          PY
+
+      - name: Run the balance test (Delta case on)
+        env:
+          BALANCE_SPARK_DELTA: "1"
+        run: |
+          mkdir -p "$RUNNER_TEMP/balance"
+          BALANCE_SPARK_SCRATCH="$RUNNER_TEMP/balance" python -B "$BALANCE_DIR/test_spark_balance.py" -v
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: delta-migration-reconcile
+          path: |
+            ${{ runner.temp }}/engine-reconcile
+            ${{ runner.temp }}/balance
+          if-no-files-found: warn
