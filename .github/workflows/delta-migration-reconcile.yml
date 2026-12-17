@@ -2,7 +2,12 @@ name: delta-migration-reconcile
 
 # Reruns the Hive to Delta engine reconciliation on open-source Spark and Delta:
 # the original hive.py twice (measured append), the Delta job twice on one table,
-# the Python models, the edge-case fixtures and the balance test.
+# the Python models, the edge-case fixtures and the balance test. It also compiles the original
+# Scala and Java Hive examples against the PySpark jars, runs each twice and checks every table
+# they leave behind. Their Delta versions (SparkHiveDeltaExample.scala, JavaSparkHiveDeltaExample.java)
+# run the same way, as black boxes, and are checked against the measured Hive results. A second
+# job runs the engine edge-case fixtures against both Delta versions, and the empty file against
+# hive_delta.py with the empty-file fix.
 # Databricks parity is not covered by this check.
 
 on:
@@ -27,6 +32,11 @@ jobs:
       HIVE_DELTA: examples/src/main/python/sql/hive_delta.py
       HIVE_PY: examples/src/main/python/sql/hive.py
       KV1: examples/src/main/resources/kv1.txt
+      JVM_DIR: examples/src/main/python/sql/delta_migration/jvm_examples
+      SCALA_EXAMPLE: examples/src/main/scala/org/apache/spark/examples/sql/hive/SparkHiveExample.scala
+      JAVA_EXAMPLE: examples/src/main/java/org/apache/spark/examples/sql/hive/JavaSparkHiveExample.java
+      SCALA_DELTA_EXAMPLE: examples/src/main/scala/org/apache/spark/examples/sql/hive/SparkHiveDeltaExample.scala
+      JAVA_DELTA_EXAMPLE: examples/src/main/java/org/apache/spark/examples/sql/hive/JavaSparkHiveDeltaExample.java
       SPARK_LOCAL_IP: 127.0.0.1
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
@@ -38,6 +48,8 @@ jobs:
             .github/workflows
             examples/src/main/python/sql
             examples/src/main/resources
+            examples/src/main/scala/org/apache/spark/examples/sql/hive
+            examples/src/main/java/org/apache/spark/examples/sql/hive
           sparse-checkout-cone-mode: true
 
       - name: Use the harness from this checkout, or fetch it from migration/delta-reconcile
@@ -58,6 +70,31 @@ jobs:
           fi
           git status --short
           sha256sum "$HIVE_PY" "$KV1" "$HIVE_DELTA"
+
+      - name: Use the Delta example sources from this checkout, or fetch them from their branches
+        run: |
+          # The Scala and Java Delta versions are added by their own pull requests. Once those
+          # are merged, the files are in this checkout and are the ones tested. Only on a pull
+          # request whose checkout lacks one is that file taken from its branch
+          # (migration/delta-scala or migration/delta-java). Any other run fails instead, so a
+          # run on delta-migration always tests the code in delta-migration. The sources are
+          # compiled and run, never edited.
+          fetch() {
+            if [ -f "$2" ]; then
+              echo "$1=this checkout" >> "$GITHUB_ENV"
+            elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+              git fetch --depth=1 --no-tags origin "$3"
+              git checkout FETCH_HEAD -- "$2"
+              echo "$1=$3 at $(git rev-parse FETCH_HEAD)" >> "$GITHUB_ENV"
+            else
+              echo "$2 is not in this checkout"
+              exit 1
+            fi
+          }
+          fetch SCALA_DELTA_SOURCE "$SCALA_DELTA_EXAMPLE" migration/delta-scala
+          fetch JAVA_DELTA_SOURCE "$JAVA_DELTA_EXAMPLE" migration/delta-java
+          git status --short
+          sha256sum "$SCALA_EXAMPLE" "$JAVA_EXAMPLE" "$SCALA_DELTA_EXAMPLE" "$JAVA_DELTA_EXAMPLE"
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -149,6 +186,34 @@ jobs:
           mkdir -p "$RUNNER_TEMP/balance"
           BALANCE_SPARK_SCRATCH="$RUNNER_TEMP/balance" python -B "$BALANCE_DIR/test_spark_balance.py" -v
 
+      - name: Test the JVM example harness (no Spark needed)
+        run: python -B "$JVM_DIR/test_jvm_examples.py" -v
+
+      - name: Measure the original Scala and Java Hive examples and reconcile their Delta versions
+        run: |
+          python -B "$JVM_DIR/jvm_examples.py" \
+            --workdir "$RUNNER_TEMP/jvm-examples" --kv1 "$KV1" \
+            --scala-src "$SCALA_EXAMPLE" --java-src "$JAVA_EXAMPLE" \
+            --scala-delta-src "$SCALA_DELTA_EXAMPLE" --java-delta-src "$JAVA_DELTA_EXAMPLE" \
+            --python-captures "$RUNNER_TEMP/engine-reconcile/kv1"
+
+      - name: Summarize the JVM example checks
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, os
+          p = os.path.join(os.environ["RUNNER_TEMP"], "jvm-examples", "results.json")
+          if not os.path.isfile(p):
+              raise SystemExit("no results.json")
+          r = json.load(open(p))
+          for c in r["checks"]:
+              print("%-4s %-11s %-5s %s" % (c["id"], c["variant"], c["result"], c["check"]))
+          print("private /tmp:", r["private_tmp"])
+          print("scala delta source:", os.environ.get("SCALA_DELTA_SOURCE"))
+          print("java delta source:", os.environ.get("JAVA_DELTA_SOURCE"))
+          print("overall:", r["overall"], "failed:", r["failed"])
+          PY
+
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
@@ -157,4 +222,173 @@ jobs:
           path: |
             ${{ runner.temp }}/engine-reconcile
             ${{ runner.temp }}/balance
+            ${{ runner.temp }}/jvm-examples
+          if-no-files-found: warn
+
+  jvm-edge-cases:
+    # The engine edge-case fixtures against the Scala and Java Delta versions (black boxes),
+    # one leg each, in parallel with the job above. The Java leg also runs the empty file
+    # against hive_delta.py from the empty-file fix branch and from this checkout.
+    name: jvm-edge-cases (${{ matrix.variant }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [scala, java]
+    env:
+      JVM_DIR: examples/src/main/python/sql/delta_migration/jvm_examples
+      RECONCILE_DIR: examples/src/main/python/sql/delta_migration/reconcile
+      HIVE_DELTA: examples/src/main/python/sql/hive_delta.py
+      KV1: examples/src/main/resources/kv1.txt
+      SCALA_DELTA_EXAMPLE: examples/src/main/scala/org/apache/spark/examples/sql/hive/SparkHiveDeltaExample.scala
+      JAVA_DELTA_EXAMPLE: examples/src/main/java/org/apache/spark/examples/sql/hive/JavaSparkHiveDeltaExample.java
+      SPARK_LOCAL_IP: 127.0.0.1
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out the files this check needs
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/workflows
+            examples/src/main/python/sql
+            examples/src/main/resources
+            examples/src/main/scala/org/apache/spark/examples/sql/hive
+            examples/src/main/java/org/apache/spark/examples/sql/hive
+          sparse-checkout-cone-mode: true
+
+      - name: Take the harness and the sources from this checkout or their branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Same rule as the job above for the Delta sources. The empty file is run against
+          # hive_delta.py from this checkout. Only on a pull request, and only while
+          # migration/delta-python-empty-file has commits this checkout lacks, is that branch's
+          # hive_delta.py written next to the checkout and checked instead, with this
+          # checkout's hive_delta.py run on the same file for comparison.
+          fetch() {
+            if [ -f "$2" ]; then
+              echo "$1=this checkout" >> "$GITHUB_ENV"
+            elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+              git fetch --depth=1 --no-tags origin "$3"
+              git checkout FETCH_HEAD -- "$2"
+              echo "$1=$3 at $(git rev-parse FETCH_HEAD)" >> "$GITHUB_ENV"
+            else
+              echo "$2 is not in this checkout"
+              exit 1
+            fi
+          }
+          fetch SCALA_DELTA_SOURCE "$SCALA_DELTA_EXAMPLE" migration/delta-scala
+          fetch JAVA_DELTA_SOURCE "$JAVA_DELTA_EXAMPLE" migration/delta-java
+          FIX=migration/delta-python-empty-file
+          status="not used outside a pull request"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$(git rev-parse HEAD)...$FIX" \
+              --jq .status 2>/dev/null) || status="not found"
+          fi
+          if [ "$status" = ahead ] || [ "$status" = diverged ]; then
+            mkdir -p "$RUNNER_TEMP/empty-file-fix"
+            git fetch --depth=1 --no-tags origin "$FIX"
+            git show "FETCH_HEAD:$HIVE_DELTA" > "$RUNNER_TEMP/empty-file-fix/hive_delta.py"
+            echo "EMPTY_FIX_FILE=$RUNNER_TEMP/empty-file-fix/hive_delta.py" >> "$GITHUB_ENV"
+            echo "EMPTY_BASE_FILE=$HIVE_DELTA" >> "$GITHUB_ENV"
+            echo "EMPTY_FIX_SOURCE=$FIX at $(git rev-parse FETCH_HEAD), $status of this checkout" >> "$GITHUB_ENV"
+          else
+            echo "EMPTY_FIX_FILE=$HIVE_DELTA" >> "$GITHUB_ENV"
+            echo "EMPTY_FIX_SOURCE=this checkout ($FIX: $status)" >> "$GITHUB_ENV"
+          fi
+          git status --short
+          sha256sum "$SCALA_DELTA_EXAMPLE" "$JAVA_DELTA_EXAMPLE" "$HIVE_DELTA" "$RUNNER_TEMP"/empty-file-fix/* 2>/dev/null || true
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned PySpark and Delta
+        run: |
+          python -m pip install --disable-pip-version-check pyspark==4.3.0 delta-spark==4.5.0
+          java -version
+
+      - name: Configure local Spark (local[2], 1500m driver)
+        run: |
+          mkdir -p "$RUNNER_TEMP/spark-conf"
+          cat > "$RUNNER_TEMP/spark-conf/spark-defaults.conf" <<CONF
+          spark.master                 local[2]
+          spark.driver.memory          1500m
+          spark.jars.ivy               $RUNNER_TEMP/ivy
+          spark.ui.enabled             false
+          spark.ui.showConsoleProgress false
+          spark.sql.shuffle.partitions 4
+          CONF
+          echo "SPARK_CONF_DIR=$RUNNER_TEMP/spark-conf" >> "$GITHUB_ENV"
+
+      - name: Cache the Ivy jars for the pinned Delta version
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ivy
+          key: delta-ivy-pyspark-4.3.0-delta-spark-4.5.0-v1
+
+      - name: Resolve the Delta jars that match delta-spark
+        run: |
+          for attempt in 1 2 3 4; do
+            if python - <<'PY'
+          from pyspark.sql import SparkSession
+          from delta import configure_spark_with_delta_pip
+          spark = configure_spark_with_delta_pip(SparkSession.builder.appName("resolve")).getOrCreate()
+          spark.stop()
+          PY
+            then
+              break
+            fi
+            if [ "$attempt" = 4 ]; then
+              echo "Delta jar resolution failed after $attempt attempts"
+              exit 1
+            fi
+            sleep $((attempt * 20))
+          done
+          echo "PILOT_DELTA_JARS=$(ls "$RUNNER_TEMP"/ivy/jars/*.jar | paste -sd, -)" >> "$GITHUB_ENV"
+
+      - name: Run the edge-case fixtures
+        run: |
+          if [ "${{ matrix.variant }}" = scala ]; then
+            set -- --scala-delta-src "$SCALA_DELTA_EXAMPLE"
+          else
+            set -- --java-delta-src "$JAVA_DELTA_EXAMPLE" --python-delta-src "$EMPTY_FIX_FILE"
+            if [ -n "$EMPTY_BASE_FILE" ]; then
+              set -- "$@" --python-base-src "$EMPTY_BASE_FILE"
+            fi
+          fi
+          python -B "$JVM_DIR/jvm_edge.py" --workdir "$RUNNER_TEMP/jvm-edge" --kv1 "$KV1" "$@"
+
+      - name: Summarize the edge-case checks
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, os
+          p = os.path.join(os.environ["RUNNER_TEMP"], "jvm-edge", "results.json")
+          if not os.path.isfile(p):
+              raise SystemExit("no results.json")
+          r = json.load(open(p))
+          for c in r["checks"]:
+              print("%-4s %-12s %-5s %s" % (c["id"], c["variant"], c["result"], c["check"]))
+          print("private /tmp:", r["private_tmp"])
+          print("overall:", r["overall"], "failed:", r["failed"])
+          for k in ("SCALA_DELTA_SOURCE", "JAVA_DELTA_SOURCE", "EMPTY_FIX_SOURCE"):
+              print(k, os.environ.get(k))
+          PY
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jvm-edge-cases-${{ matrix.variant }}
+          path: ${{ runner.temp }}/jvm-edge
           if-no-files-found: warn
