@@ -66,6 +66,38 @@ adds support for finding tables in the MetaStore and writing queries using HiveQ
 </div>
 </div>
 
+### Delta Lake versions of the examples
+
+The examples above load `kv1.txt` with `LOAD DATA LOCAL INPATH ... INTO TABLE src`, which appends.
+Running an example a second time leaves two copies of every row in `src`. The Delta Lake versions
+below read the same file and overwrite the data of their tables on each run, so the table loaded
+from `kv1.txt` holds the file's rows once, repeated rows in the file included. They refuse the
+whole file, and write nothing, if any line cannot be stored exactly as Hive's text format reads
+it. This is stricter than Hive, so some files that Hive loads are refused too, for example one with
+a key written as `+4` or `5.7`.
+
+Delta Lake is not part of the Spark distribution. To run these examples, add the Delta Lake
+package built for your Spark version, and set `spark.sql.extensions` to
+`io.delta.sql.DeltaSparkSessionExtension` and `spark.sql.catalog.spark_catalog` to
+`org.apache.spark.sql.delta.catalog.DeltaCatalog`. See the
+[Delta Lake quick start](https://docs.delta.io/quick-start/).
+
+<div class="codetabs">
+
+<div data-lang="python"  markdown="1">
+{% include_example spark_hive_delta python/sql/hive_delta.py %}
+</div>
+
+<div data-lang="scala"  markdown="1">
+{% include_example spark_hive_delta scala/org/apache/spark/examples/sql/hive/SparkHiveDeltaExample.scala %}
+</div>
+
+<div data-lang="java"  markdown="1">
+{% include_example spark_hive_delta java/org/apache/spark/examples/sql/hive/JavaSparkHiveDeltaExample.java %}
+</div>
+
+</div>
+
 ### Specifying storage format for Hive tables
 
 When you create a Hive table, you need to define how this table should read/write data from/to file system,
