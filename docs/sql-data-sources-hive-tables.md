@@ -70,10 +70,10 @@ adds support for finding tables in the MetaStore and writing queries using HiveQ
 
 The examples above load `kv1.txt` with `LOAD DATA LOCAL INPATH ... INTO TABLE src`, which appends.
 Running an example a second time leaves two copies of every row in `src`. The Delta Lake versions
-below read the same file and overwrite the table's data on each run, so the table holds the file's
-rows once, repeated rows in the file included. They refuse the whole file, and write nothing, if a
-line would be stored differently from how Hive's text format reads it, for example a key with
-surrounding spaces or bytes that are not valid UTF-8.
+below read the same file and overwrite the data of their tables on each run, so the table loaded
+from `kv1.txt` holds the file's rows once, repeated rows in the file included. They refuse the
+whole file, and write nothing, if a line would be stored differently from how Hive's text format
+reads it, for example a key with surrounding spaces or bytes that are not valid UTF-8.
 
 Delta Lake is not part of the Spark distribution. To run these examples, add the Delta Lake
 package built for your Spark version, and set `spark.sql.extensions` to
@@ -85,6 +85,14 @@ package built for your Spark version, and set `spark.sql.extensions` to
 
 <div data-lang="python"  markdown="1">
 {% include_example spark_hive_delta python/sql/hive_delta.py %}
+</div>
+
+<div data-lang="scala"  markdown="1">
+{% include_example spark_hive_delta scala/org/apache/spark/examples/sql/hive/SparkHiveDeltaExample.scala %}
+</div>
+
+<div data-lang="java"  markdown="1">
+{% include_example spark_hive_delta java/org/apache/spark/examples/sql/hive/JavaSparkHiveDeltaExample.java %}
 </div>
 
 </div>
