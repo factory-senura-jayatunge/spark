@@ -55,6 +55,37 @@ Delta path, with its history and the row count at every version.
 xDi is INFO: after two runs Delta holds one load where Hive holds two, by design (Hive appends
 on rerun, the Delta versions overwrite).
 
+## Edge cases for the Delta versions
+
+`jvm_edge.py` runs the engine edge-case fixtures from `../reconcile/edge_fixture.py` against
+both Delta versions, as black boxes, with the same rule as for `hive_delta.py`: for each input
+file the job either stores exactly what Hive reads from it (keys and value bytes), or refuses
+the whole file with an error and creates or changes no table. Each scenario gets its own
+metastore and warehouse.
+
+| Check | Input | What must hold | Python counterpart |
+|---|---|---|---|
+| xE1 | the full edge fixture, twice | refused with an error, no table | E4 |
+| xE2 | kv1.txt, then the edge fixture | kv1.txt loads, the edge fixture is refused and every table is unchanged | none, the rule itself |
+| xE3 | each line the job must refuse, alone after E01 | each refused with an error, no table | E5 |
+| xE4 | E23 (last line without LF) after E01 | stored as Hive reads it | E6 |
+| xE5 | the accepted subset, twice | stored as Hive reads it after each run, one load at every version | VD |
+| xE6 | an empty file | refused with no table, or stored with no rows | hive_delta.py with the empty-file fix refuses |
+
+SEi (INFO) shows what the Scala version's extra tables hold on accepted input, next to
+`pilot_src`. They have no Python counterpart, so no expectation is set beyond "no table on
+refused input". With `--python-delta-src`, PE1 checks that a `hive_delta.py` refuses the empty
+file with an error and creates no table. `--python-base-src` runs another one on the same file
+(PEi, INFO). For these Python jobs the error line is also looked for on stdout, because
+`spark-submit` copies the Python process's stderr, traceback included, to its stdout. xEc
+(INFO) lists, for every edge line id, where it was run and what happened to it.
+
+```
+python -B jvm_edge.py --workdir DIR --kv1 examples/src/main/resources/kv1.txt \
+  [--scala-delta-src FILE] [--java-delta-src FILE] \
+  [--python-delta-src hive_delta.py] [--python-base-src hive_delta.py] [--lock FILE]
+```
+
 ## Files
 
 - `jvm_examples.py` compiles both sources against the jars that ship with PySpark (scalac from
@@ -63,6 +94,7 @@ on rerun, the Delta versions overwrite).
 - `jvm_capture.py` is the read-only capture: every table in `default` with all rows, hex of
   string values, schema, table type, SerDe, location, partitions and files, plus the examples'
   queries on `src`. With `--delta` it captures the Delta versions' schema instead.
+- `jvm_edge.py` runs the edge-case fixtures against the Delta versions.
 - `jvm_model.py` holds the model, the multiset comparison and the `show()` parser.
 - `test_jvm_examples.py` tests those without Spark or Java.
 

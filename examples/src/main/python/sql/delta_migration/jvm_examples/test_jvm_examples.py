@@ -184,10 +184,107 @@ class DeltaCheckTest(unittest.TestCase):
         self.assertFalse(E.job_output_ok(job, cap, spec)[0])
         self.assertFalse(E.job_output_ok(None, cap, spec)[0])
 
+    def test_job_output_prints_null_like_the_jvm(self):
+        src = {
+            "schema": "struct<key:int,value:string>",
+            "rows": [[2, None, None]],
+            "count": 1,
+            "queries": {"frequencies": [[2, 1]], "filtered": [[2, None]], "joined": []},
+        }
+        job = {
+            "rows": [[2, None]],
+            "count": 1,
+            "frequencies": [[2, 1]],
+            "filtered": [[2, None]],
+            "printed": ["Key: 2, Value: null"],
+            "joined": [],
+        }
+        cap = {"tables": {"pilot_src": src}}
+        self.assertTrue(E.job_output_ok(job, cap, {"tables": ["pilot_src"]})[0])
+        job["printed"] = ["Key: 2, Value: None"]
+        self.assertFalse(E.job_output_ok(job, cap, {"tables": ["pilot_src"]})[0])
+
     def test_short_cmd(self):
         cp = ":".join("/j/a%d.jar" % i for i in range(12))
         self.assertEqual(E.short_cmd(["java", "-cp", cp, "M"]), "java -cp '<12 jars under /j>' M")
         self.assertEqual(E.short_cmd(["a:b"]), "a:b")
+
+
+class EdgeTest(unittest.TestCase):
+    def setUp(self):
+        try:
+            import jvm_edge
+        except ImportError as e:  # the reconcile folder is not in this checkout
+            self.skipTest(str(e))
+        self.X = jvm_edge
+
+    def test_inputs_match_the_python_set(self):
+        ins = self.X.scenario_inputs()
+        self.assertEqual(len(ins["single"]), 21)
+        self.assertEqual(ins["empty"], b"")
+        self.assertTrue(ins["noeol"].endswith(b"val_13_noeol"))
+        self.assertEqual(len(self.X.expected_hive()["valid"]), 13)
+
+    def test_coverage_names_every_line(self):
+        res = []
+        E.check(res, "SE1", "v", "", True)
+        E.check(res, "SE3", "v", "", True, cases={"E03": {"exit_code": 1, "errors": ["x"]}})
+        E.check(res, "SE4", "v", "", True)
+        E.check(res, "SE5", "v", "", False)
+        cov = self.X.coverage(res, "SE")
+        self.assertEqual(len(cov), 35)
+        self.assertIn("alone after E01: refused", cov["E03"])
+        self.assertIn("alone after E01: NOT refused", cov["E05"])
+        self.assertIn("accepted subset: FAIL", cov["E21"])
+        self.assertIn("after E01: stored as Hive reads it", cov["E23"])
+        self.assertEqual(cov["E35"], ["alone after E01: NOT refused"])
+
+    def test_refused_needs_error_and_no_table(self):
+        run = {"exit_code": 1, "errors": ["Exception in thread x"]}
+        self.assertTrue(self.X.refused(run, {"tables": {}}))
+        self.assertFalse(self.X.refused(run, {"tables": {"pilot_src": {}}}))
+        self.assertFalse(self.X.refused(dict(run, errors=[]), {"tables": {}}))
+        self.assertFalse(self.X.refused(dict(run, exit_code=0), {"tables": {}}))
+        self.assertFalse(self.X.refused(run, None))
+
+    def test_python_traceback_on_stdout(self):
+        out = "Traceback (most recent call last):\n  File x\nValueError: input file is empty\n"
+        self.assertEqual(self.X.stdout_errors(out), ["ValueError: input file is empty"])
+        self.assertEqual(self.X.stdout_errors("+---+\n|key|\n"), [])
+        self.assertEqual(self.X.stdout_errors(None), [])
+
+    def test_unchanged(self):
+        t = {"rows": [[1, "a", "61"]], "history": [{"version": 0}], "files": [["f", 1]]}
+        self.assertTrue(self.X.unchanged({"x": t}, {"x": dict(t)})[0])
+        self.assertFalse(self.X.unchanged({"x": t}, {"x": dict(t, rows=[])})[0])
+        self.assertFalse(self.X.unchanged({"x": t}, {"x": dict(t, history=[])})[0])
+        self.assertFalse(self.X.unchanged({"x": t}, {})[0])
+        self.assertFalse(self.X.unchanged({}, {})[0])
+
+    def test_stored_as_hive_compares_value_bytes(self):
+        spec = {"tables": ["pilot_src"]}
+        rows = [[1, "val_1", "76616C5F31"], [2, None, None]]
+        src = {
+            "schema": "struct<key:int,value:string>",
+            "rows": rows,
+            "count": 2,
+            "history": [{"version": 0, "operation": "W", "rows_at_version": 2}],
+            "queries": {"frequencies": [[1, 1], [2, 1]], "filtered": [], "joined": []},
+        }
+        job = {
+            "rows": [[1, "val_1"], [2, None]],
+            "count": 2,
+            "frequencies": [[1, 1], [2, 1]],
+            "filtered": [],
+            "printed": [],
+            "joined": [],
+        }
+        cap = {"tables": {"pilot_src": src}}
+        run = {"exit_code": 0, "errors": [], "job_output": job}
+        want = [[1, "76616C5F31"], [2, None]]
+        self.assertTrue(self.X.stored_as_hive(run, cap, want, spec)[0])
+        self.assertFalse(self.X.stored_as_hive(run, cap, [[1, "00"], [2, None]], spec)[0])
+        self.assertFalse(self.X.stored_as_hive(dict(run, exit_code=1), cap, want, spec)[0])
 
 
 if __name__ == "__main__":

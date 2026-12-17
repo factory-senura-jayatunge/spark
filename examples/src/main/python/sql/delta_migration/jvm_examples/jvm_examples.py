@@ -699,8 +699,11 @@ def job_output_ok(job, cap, spec):
         "count": job.get("count") == t.get("count"),
         "frequencies": sorted(job.get("frequencies", [])) == q.get("frequencies"),
         "filtered": job.get("filtered") == q.get("filtered"),
+        # Java and Scala string conversion renders a NULL value as "null".
         "printed": job.get("printed")
-        == ["Key: %d, Value: %s" % (k, v) for k, v in q.get("filtered", [])],
+        == [
+            "Key: %d, Value: %s" % (k, "null" if v is None else v) for k, v in q.get("filtered", [])
+        ],
         "joined": same_rows(job.get("joined", []), q.get("joined", []))[0],
     }
     extra = job.get("extra_tables") or {}
