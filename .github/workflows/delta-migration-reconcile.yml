@@ -29,6 +29,7 @@ jobs:
     env:
       RECONCILE_DIR: examples/src/main/python/sql/delta_migration/reconcile
       BALANCE_DIR: examples/src/main/python/sql/delta_migration/balance
+      CLOUDERA_DIR: examples/src/main/python/sql/delta_migration/cloudera_hive
       HIVE_DELTA: examples/src/main/python/sql/hive_delta.py
       HIVE_PY: examples/src/main/python/sql/hive.py
       KV1: examples/src/main/resources/kv1.txt
@@ -178,6 +179,15 @@ jobs:
           print("harness:", os.environ.get("HARNESS_SOURCE"))
           print("databricks parity:", r["databricks_parity"])
           PY
+
+      - name: Test the Hive 3 baseline harness (no Java 8 needed)
+        run: python -B "$CLOUDERA_DIR/test_hive3_baseline.py" -v
+
+      - name: Compare Spark and Delta with the recorded Cloudera-like Hive 3 baseline
+        run: |
+          python -B "$CLOUDERA_DIR/compare_recorded.py" \
+            --captures "$RUNNER_TEMP/engine-reconcile/kv1" \
+            --out "$RUNNER_TEMP/engine-reconcile/hive3-compare.json"
 
       - name: Run the balance test (Delta case on)
         env:
