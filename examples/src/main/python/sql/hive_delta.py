@@ -34,18 +34,22 @@ import os
 import re
 import sys
 
+# $example on:spark_hive_delta$
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
+# $example off:spark_hive_delta$
 
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 INPUT_RE = re.compile(rf"/Volumes/({IDENT})/({IDENT})/({IDENT})/kv1\.txt")
 TABLE_RE = re.compile(rf"({IDENT})\.({IDENT})\.pilot_src")
+# $example on:spark_hive_delta$
 SEP = "\x01"
 # Hive's default text format reads a field of exactly \N as NULL.
 HIVE_NULL = "\\N"
 # Java regex: optional minus and ASCII digits to the true end of the text. Spark's cast
 # would also accept whitespace around the digits, which Hive reads as a NULL key.
 KEY_TEXT_RE = r"\A-?[0-9]+\z"
+# $example off:spark_hive_delta$
 OUTPUT_FILE = "hive_delta_output.json"
 
 
@@ -78,6 +82,7 @@ def parse_args(argv):
     )
 
 
+# $example on:spark_hive_delta$
 def load_snapshot(spark, path):
     """Parse the text file as Hive's text format did: LF lines, 0x01 fields."""
     lines = spark.read.option("lineSep", "\n").text(path)
@@ -133,6 +138,7 @@ def load_snapshot(spark, path):
         F.col("value").cast("string").alias("value"),
     )
     return snapshot, rows
+# $example off:spark_hive_delta$
 
 
 def write_outputs(output_dir, outputs):
